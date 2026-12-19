@@ -1,5 +1,7 @@
 # ![AIgirl](docs/images/cover.svg)
 
+<p align="center"><a href="README.en.md">English</a></p>
+
 <p align="center"><strong>一个运行在 Windows 上的插件化大模型对话系统</strong></p>
 
 <p align="center">

@@ -1,5 +1,7 @@
 # 模型选择与配置
 
+[English](en/models.md)
+
 [安装指南](install.md) · [模型管理](../plugins/model_manager/README.md) · [语音目录与依赖](voice/README.md)
 
 AIgirl 用聊天模型生成回复。语音插件在本机处理录音和合成，两者各自选模型。只打字时，配好一个聊天服务就能用。

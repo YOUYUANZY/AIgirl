@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="340" viewBox="0 0 1000 340" role="img" aria-labelledby="title desc">
+  <title id="title">AIgirl architecture</title>
+  <desc id="desc">The desktop app talks to the Python host over loopback HTTP. The host runs the execution engine, stores messages, loads plugins, and starts separate workers as needed.</desc>
+  <defs>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r="1" fill="#dce4ef"/>
+    </pattern>
+    <marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 7 3.5 0 7Z" fill="#526b89"/>
+    </marker>
+    <style>
+      text{font-family:"Segoe UI","Microsoft YaHei",sans-serif;fill:#122b46}
+      .panel{fill:white;stroke:#b9cbde;stroke-width:1.5}
+      .title{font-size:21px;font-weight:650}
+      .detail{font-size:16px;fill:#405970}
+      .edge{font-size:14px;fill:#365271;text-anchor:middle}
+      .wire{stroke:#526b89;stroke-width:2;fill:none;marker-end:url(#tip)}
+      .icon{stroke:#305d9b;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;fill:none}
+      .extension{fill:#f2fbf9;stroke:#7cbbb1;stroke-width:1.5}
+    </style>
+  </defs>
+  <rect width="1000" height="340" rx="16" fill="#f5f8fc"/>
+  <rect width="1000" height="340" rx="16" fill="url(#dots)"/>
+  <path class="wire" d="M274 86H372"/>
+  <path class="wire" d="M624 86H722"/>
+  <path class="wire" d="M414 136V160Q414 170 404 170H160Q150 170 150 180V200"/>
+  <path class="wire" d="M500 136V200"/>
+  <path class="wire" d="M624 264H722"/>
+  <g class="edge">
+    <text x="324" y="74">Local HTTP</text>
+    <text x="675" y="74">Run turn</text>
+    <text x="283" y="159">Save</text>
+    <text x="550" y="175">Plugin SDK</text>
+    <text x="675" y="252">On demand</text>
+  </g>
+  <g transform="translate(26 26)">
+    <rect width="248" height="110" rx="12" class="panel"/>
+    <g class="icon" transform="translate(20 19)"><rect width="24" height="17" rx="2"/><path d="M12 17v5m-6 0h12"/></g>
+    <text x="56" y="38" class="title">Desktop client</text>
+    <text x="20" y="67" class="detail">Rust · Tauri 2 · WebView2</text>
+    <text x="20" y="91" class="detail">Window and chat UI</text>
+  </g>
+  <g transform="translate(376 26)">
+    <rect width="248" height="110" rx="12" fill="#173e6c"/>
+    <g class="icon" transform="translate(20 19)" style="stroke:#9edbf8"><rect width="24" height="9" rx="2"/><rect y="13" width="24" height="9" rx="2"/><path d="M5 4.5h2M5 17.5h2"/></g>
+    <text x="56" y="38" class="title" style="fill:white">App host</text>
+    <text x="20" y="67" class="detail" style="fill:#deedff">Python · FastAPI</text>
+    <text x="20" y="91" class="detail" style="fill:#deedff">Sessions, delivery, plugins</text>
+  </g>
+  <g transform="translate(726 26)">
+    <rect width="248" height="110" rx="12" class="panel"/>
+    <g class="icon" transform="translate(20 19)"><path d="M4 12 12 4l9 8-9 8Z"/><circle cx="4" cy="12" r="3" fill="white"/><circle cx="12" cy="4" r="3" fill="white"/><circle cx="21" cy="12" r="3" fill="white"/><circle cx="12" cy="20" r="3" fill="white"/></g>
+    <text x="56" y="38" class="title">Execution engine</text>
+    <text x="20" y="67" class="detail">LangChain · LangGraph</text>
+    <text x="20" y="91" class="detail">Models, tools, usage</text>
+  </g>
+  <g transform="translate(26 204)">
+    <rect width="248" height="110" rx="12" class="panel"/>
+    <g class="icon" transform="translate(20 19)"><ellipse cx="12" cy="4" rx="11" ry="4"/><path d="M1 4v15a11 4 0 0 0 22 0V4M1 11a11 4 0 0 0 22 0"/></g>
+    <text x="56" y="38" class="title">Local storage</text>
+    <text x="20" y="67" class="detail">SQLite · Filesystem</text>
+    <text x="20" y="91" class="detail">Messages, media, logs</text>
+  </g>
+  <g transform="translate(376 204)">
+    <rect width="248" height="110" rx="12" class="extension"/>
+    <g class="icon" transform="translate(20 19)" style="stroke:#107564"><rect width="9" height="9" rx="2"/><rect y="14" width="9" height="9" rx="2"/><rect x="14" y="14" width="9" height="9" rx="2"/><path d="M14 4.5h9M18.5 0v9"/></g>
+    <text x="56" y="38" class="title">Plugins</text>
+    <text x="20" y="67" class="detail">Python · Web UI</text>
+    <text x="20" y="91" class="detail">Memory, presets, voice</text>
+  </g>
+  <g transform="translate(726 204)">
+    <rect width="248" height="110" rx="12" class="extension"/>
+    <g class="icon" transform="translate(20 19)" style="stroke:#107564"><rect width="24" height="21" rx="3"/><path d="m5 6 5 4-5 4m8 1h6"/></g>
+    <text x="56" y="38" class="title">Workers</text>
+    <text x="20" y="67" class="detail">V8 · PyAV · sherpa-onnx</text>
+    <text x="20" y="91" class="detail">Plugin-specific libraries</text>
+  </g>
+</svg>

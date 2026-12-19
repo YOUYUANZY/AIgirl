@@ -1,5 +1,7 @@
 # Windows 安装指南
 
+[English](en/install.md)
+
 从[最新版本](https://github.com/YOUYUANZY/AIgirl/releases/latest)的 **Assets** 下载所需文件。只用文字聊天、照片和记忆，下载主安装包就够了。
 
 | 文件 | 内容 | 安装时怎么选 |
