@@ -1,0 +1,8 @@
+{
+  "id": "usage",
+  "title": "费用",
+  "version": "1.0.3",
+  "host_api": 1,
+  "requires": ["page", "operation_read"],
+  "frontend": "ui/index.html"
+}

@@ -1,0 +1,23 @@
+﻿AIgirl v1.0.0 · Windows x64
+
+首次使用
+
+1. 在安装向导中选择新的空目录。八个常用插件默认选中，可以逐项调整。电脑上缺少 WebView2 时，安装程序会通过 Microsoft 联网安装。
+2. 双击安装目录中的 AIgirl.exe。在侧栏打开「设置 → 默认模型」，填写服务地址、API Key 和模型名称，保存设置。
+3. 从「我的伴侣」新建伴侣，按 Ctrl+Enter 发送。调用模型可能产生费用，聊天内容会发送到所配置的模型服务。
+
+两个独立选装包
+
+在安装前将所需的 ZIP 放在安装程序旁边，保留文件名，无需解压。未选择的插件无需下载。安装结束后可以移走 ZIP。也可以在应用内从「插件 → 管理插件」选择 ZIP，重启应用。
+- presets-3.2.0.zip 提供预设、模板和编排，独立使用 AGPL-3.0，包含引擎及源码。
+- voice-1.4.0.zip 提供录音转写和音色管理。转写自带运行库，需自行下载识别模型。合成另需 Python、引擎源码、依赖、合成模型和有权使用的音色录音。详见安装目录 app\plugins\voice\README.md，或解压查看 ZIP 根目录的 README.md。
+
+插件与数据
+
+主安装包提供模型管理、记忆、查聊天记录、引用回复、现实时间、表情、技能、工具管理、费用和运行日志。安装时选中的插件可在管理页停用，重启后生效。其他本地 ZIP 可由「插件 → 管理插件」安装。请只安装可信的插件。
+
+聊天、模型配置、插件私有数据和 WebView2 配置保存在当前 Windows 用户的 %LOCALAPPDATA%\AIgirl\storage\harness_host。备份时请先关闭应用。卸载请退出应用并运行安装目录里的「卸载 AIgirl.exe」。该程序保留个人数据目录。
+
+版本与许可
+
+当前版本为 1.0.0，更新时请从 https://github.com/YOUYUANZY/AIgirl/releases/latest 下载新版本，手动安装。自有代码使用 MIT 许可。第三方许可见 app\THIRD_PARTY.txt 和 app\python，界面资源说明位于 app\harness_host\web\NOTICE.txt。

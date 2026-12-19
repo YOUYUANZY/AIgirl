@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1120 246" width="1120" height="246" role="img" aria-labelledby="title desc">
+  <title id="title">AIgirl</title>
+  <desc id="desc">雪山脚下，湖边的小屋亮着灯。窗台上坐着一只猫，夜空里的星星连成了聊天气泡。</desc>
+  <defs>
+    <linearGradient id="sky" x1=".18" x2=".45" y1="0" y2="1">
+      <stop stop-color="#111d44"/><stop offset=".52" stop-color="#3a5084"/>
+      <stop offset=".78" stop-color="#8c83b4"/><stop offset="1" stop-color="#f5b3aa"/>
+    </linearGradient>
+    <radialGradient id="haze" cx=".73" cy=".91" r=".58">
+      <stop stop-color="#ffcf9d"/><stop offset=".31" stop-color="#fdabb8" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#d498d9" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shade">
+      <stop stop-color="#0c183c" stop-opacity=".87"/><stop offset=".56" stop-color="#112456" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="lake" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#d4aac5"/><stop offset=".25" stop-color="#897eb2"/><stop offset="1" stop-color="#253b6e"/>
+    </linearGradient>
+    <linearGradient id="snow" x1=".6" y1="0" x2=".5" y2="1">
+      <stop stop-color="#ffd9c0"/><stop offset="1" stop-color="#b49fc5"/>
+    </linearGradient>
+    <linearGradient id="meteor">
+      <stop stop-color="#fff0ce"/><stop offset="1" stop-color="#ffe1db" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="warm">
+      <stop stop-color="#ffe29f" stop-opacity=".85"/><stop offset=".4" stop-color="#feae69" stop-opacity=".32"/><stop offset="1" stop-color="#ff995e" stop-opacity="0"/>
+    </radialGradient>
+    <path id="spark" d="M0-9C1-2 2-1 7 0 2 1 1 2 0 9-1 2-2 1-7 0-2-1-1-2 0-9" fill="#fff2ce"/>
+    <pattern id="stars" patternUnits="userSpaceOnUse" width="237" height="119" patternTransform="rotate(-11)">
+      <path d="M12 25h1m22 38h1m-12 42h1m37-63h1m17 30h1m9 30h1m15-80h1m38 41h1m48-36h1m8 49h1m-32 35h1m-20-22h1m-20-37h1m-21 28h1m100-63h1m-3 94h1" stroke="#d4e1ff" stroke-linecap="round" stroke-width=".8" opacity=".6"/>
+      <g fill="#e4eeff"><circle cx="39" cy="19" r=".9"/><circle cx="12" cy="77" r="1"/><circle cx="114" cy="59" r=".8"/><circle cx="222" cy="38" r="1.1"/><circle cx="141" cy="105" r=".8"/></g>
+    </pattern>
+    <path id="pine" d="M0 0-4 16-2 15-7 27-4 25-10 36-6 35-13 49-8 47-16 61-9 59-19 73-2 70-2 80H2V70L18 74 9 59 15 62 8 47 13 49 6 35 11 37 4 24 7 27 2 14 4 16Z"/>
+    <g id="grove">
+      <use xlink:href="#pine" transform="translate(0 34) scale(.58)"/>
+      <use xlink:href="#pine" transform="translate(12 11) scale(.88)"/>
+      <use xlink:href="#pine" transform="translate(26 24) scale(.72)"/>
+      <use xlink:href="#pine" transform="translate(43 0)"/>
+      <use xlink:href="#pine" transform="translate(60 30) scale(.66)"/>
+      <use xlink:href="#pine" transform="translate(74 19) scale(.79)"/>
+    </g>
+    <clipPath id="frame"><rect width="1120" height="246" rx="16"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path fill="url(#sky)" d="M0 0H1120V246H0Z"/>
+    <path fill="url(#haze)" d="M0 0H1120V207H0Z"/>
+    <path fill="url(#shade)" d="M0 0H1120V246H0Z"/>
+    <path fill="url(#stars)" d="M0 0H1120V178H0Z"/>
+    <g fill="#fff3d5">
+      <path d="M876 33a23 23 0 1 0 22 34 24 24 0 0 1-22-34"/>
+      <use xlink:href="#spark" x="74" y="50"/><use xlink:href="#spark" x="400" y="69"/>
+      <use xlink:href="#spark" transform="translate(457 140) scale(.7)"/><use xlink:href="#spark" transform="translate(975 41) scale(.72)"/>
+      <use xlink:href="#spark" transform="translate(787 89) scale(.6)"/>
+      <path fill="url(#meteor)" d="m683 69 119-47-117 50Z"/>
+      <use xlink:href="#spark" transform="translate(684 70) scale(.63)"/>
+    </g>
+    <!-- A constellation shaped like a speech bubble. -->
+    <g fill="#fff2d9">
+      <path d="m498 63 57-23 48 9 12 29-34 25-33-2-24 17 1-23-27-6Z" fill="#b9cbff" fill-opacity=".045" stroke="#d6deff" stroke-opacity=".5"/>
+      <circle cx="498" cy="63" r="2"/><use xlink:href="#spark" x="555" y="40"/>
+      <circle cx="603" cy="49" r="2"/><circle cx="615" cy="78" r="2.4"/>
+      <use xlink:href="#spark" transform="translate(581 103) scale(.7)"/>
+      <circle cx="548" cy="101" r="1.5"/><circle cx="524" cy="118" r="1.6"/>
+      <circle cx="525" cy="95" r="1.6"/><circle cx="498" cy="89" r="1.8"/>
+      <circle cx="536" cy="78" r="3"/><circle cx="556" cy="73" r="3"/><circle cx="576" cy="68" r="3"/>
+    </g>
+    <!-- The far shore. -->
+    <path fill="#897ca3" d="m408 200 110-52 31 12 38-17 40 12 56-35 16 6 26-17 14 6 14 14 17-6 49 20 25-12 39 7 78-34 33 12 22-5 33 26 71-41v113H408Z"/>
+    <path fill="url(#snow)" d="m676 126 7-6 16 6 26-17 14 6 14 14-15-7-7 4-6-12-16 17-7-1-12 8 6-9Z"/>
+    <path fill="#545789" d="m309 201 47-28 38 7 36-22 39 10 27-14 14 1 28-18 15 5 22-14 45 25 35 12 37-5 25 4 62-23 59 22 49-35 24-2 36-35 29 24 32 10 52-28 60 29v86H309Z"/>
+    <path fill="url(#snow)" d="m833 151 44-23 24-2 36-35 29 24 32 10-29-4-15-7-15-17 8 19-16-8-6 17-12 2-13 15-3-10-18 6-8-1Z"/>
+    <path fill="#354777" d="m937 91 29 24 32 10-39-3-5 10-9-22Zm-412 70 50-33 45 25 35 12-38-5-18-6-14 3-13-17-14 13Z"/>
+    <path fill="#edc5c9" d="m529 151 9-14 15 5 22-14 22 12-16-2-7-6-17 17-2-4-10 5-6-9Z"/>
+    <path fill="#283864" d="M0 163 71 151 164 187 265 204 376 184 431 175 512 187 544 178 594 181 631 164 651 168 682 154 738 179 796 165 843 176 904 144 955 170 1030 139 1120 163V212H0Z"/>
+    <path fill="url(#lake)" d="M311 193H1104V246H311Z"/>
+    <path fill="#b3a3c7" d="M440 203 642 195 555 195 483 194 655 193 760 202 848 199 769 209 696 206 656 214 618 209Z"/>
+    <path stroke="#f3d2c6" opacity=".75" stroke-linecap="round" d="M565 196h56m-93 8h127m29-6h49m-92 12h96m54-4h49m-96 9h41m-205-5h33m65 14h42m46-2h17m-154-3h17"/>
+    <path fill="#182951" d="M0 136Q49 139 88 169T313 183Q406 166 572 197L433 203 0 226Z"/>
+    <g fill="#19294c">
+      <use xlink:href="#grove" transform="translate(353 151) scale(.43)"/>
+      <use xlink:href="#grove" transform="translate(388 162) scale(.32)"/>
+      <use xlink:href="#grove" transform="translate(414 148) scale(.51)"/>
+      <use xlink:href="#grove" transform="translate(451 165) scale(.33)"/>
+      <use xlink:href="#grove" transform="translate(476 172) scale(.26)"/>
+      <use xlink:href="#grove" transform="translate(965 111) scale(.99)"/>
+      <use xlink:href="#grove" transform="translate(813 147) scale(.61)"/>
+      <use xlink:href="#grove" transform="translate(849 123) scale(.86)"/>
+      <use xlink:href="#grove" transform="translate(1009 77) scale(1.42)"/>
+      <use xlink:href="#grove" transform="translate(1072 57) scale(1.55)"/>
+    </g>
+    <path fill="#132348" d="M1120 151 994 177 903 185 833 187 757 195 813 200 934 209 1120 205Z"/>
+    <!-- A warm window and the cat on its sill. -->
+    <g transform="translate(891 126)">
+      <path d="M17 22 39 0 86 8 106 31 103 62H14Z" fill="#1e2a4a"/>
+      <path d="M11 28 39-3 89 4 113 32 66 30 39 5Z" fill="#131c38"/>
+      <path d="M9 26 37-6 89 1 99 12 83 8 72 12 56 5 40 0 12 30Z" fill="#e1bfd0"/>
+      <path d="M78 3v-19h8V7Z" fill="#161c38"/>
+      <path d="M82-20c-15-11 24-11 2-20s-9-13-3-17" fill="none" stroke="#ffd5d1" stroke-opacity=".4" stroke-linecap="round" stroke-width="2.5"/>
+      <circle fill="url(#warm)" cx="40" cy="41" r="45"/>
+      <path d="M25 30h28v22H25Zm50 6h18v15H75ZM35 16h7v7h-7Z" fill="#ffda86"/>
+      <path stroke="#50313c" stroke-width="2" d="M39 30v22m-14-15h28M84 36v15M75 41h18"/>
+      <path d="M43 53q-1-3 1-6l-1-6 3 2 3-2-1 6 2 6Z" fill="#20213b"/>
+      <path d="m0 58 31-2 17 2 16-3 33 2 15 7H-17Z" fill="#0e1b36"/>
+    </g>
+    <path fill="#ffcc8d" opacity=".86" d="m897 206 54 1-17 2-29 1Zm21 7 21-1 24 2-19 1-24 1-13-2Zm-17 8 22-2 15 2-6 2Zm12 8 31-2 9 2-25 1Zm-6 6 24-1 18 2h-41Z"/>
+    <path fill="#0c1736" d="M0 174Q68 168 144 190T331 212L521 225 590 246H0ZM1120 187 1090 195 1005 210 1029 215 973 238 946 246H1120Z"/>
+    <g fill="#0c1736">
+      <use xlink:href="#grove" transform="translate(-40 76) scale(1.62)"/>
+      <use xlink:href="#grove" transform="translate(48 160) scale(.57)"/>
+      <use xlink:href="#grove" transform="translate(250 180) scale(.48)"/>
+      <use xlink:href="#grove" transform="translate(287 162) scale(.77)"/>
+      <use xlink:href="#grove" transform="translate(356 196) scale(.38)"/>
+      <use xlink:href="#grove" transform="translate(1045 121) scale(1.38)"/>
+    </g>
+    <!-- AIgirl wordmark -->
+    <g transform="translate(103 66)" fill="none" stroke="#fff8f1" stroke-linecap="round" stroke-linejoin="round" stroke-width="11">
+      <path d="M0 73 29 2Q31-3 34 2L63 73M10 51H53M84 2V73"/>
+      <path d="M154 25V77C154 105 123 108 111 96M154 49a23 24 0 1 1-46 0 23 24 0 1 1 46 0Z"/>
+      <path d="M180 28V73M205 26V73M205 50Q205 24 229 24M249 0V62Q249 73 258 73"/>
+      <use xlink:href="#spark" transform="translate(180 3) scale(1.48)" stroke="none"/>
+    </g>
+  </g>
+</svg>

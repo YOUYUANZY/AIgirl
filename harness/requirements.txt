@@ -1,0 +1,9 @@
+# 执行内核使用以下配套的 LangChain 和 LangGraph 版本。
+langchain==1.4.2
+langchain-core==1.6.4
+langgraph==1.2.12
+langgraph-checkpoint==4.2.0
+langgraph-prebuilt==1.1.0
+langgraph-sdk==0.4.5
+# LangChain Core 运行时导入 requests，当前版本的包元数据未声明。
+requests==2.34.2

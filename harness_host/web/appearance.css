@@ -1,0 +1,112 @@
+/* 图层始终在宿主内。插件 iframe 和聊天弹层只承接所在页的背景。 */
+body {
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--ui-bg);
+  --wall-opacity: .32;
+  --wall-blur: 18px;
+}
+body::before, body::after {
+  content: "";
+  position: fixed;
+  pointer-events: none;
+  inset: 0;
+  z-index: -1;
+}
+body::before, .wall-preview {
+  background: var(--wallpaper, url("starfield.jpg")) center / cover no-repeat;
+}
+body:not([data-view="chat"])::before {
+  opacity: var(--wall-opacity);
+  filter: blur(var(--wall-blur));
+  inset: calc(-1.75 * var(--wall-blur));
+}
+body[data-view="chat"]::after {
+  background: linear-gradient(color-mix(in srgb, var(--ui-bg) 32%, transparent),
+                             color-mix(in srgb, var(--ui-bg) 16%, transparent));
+}
+
+.settings-content:has(#settings-appearance:not([hidden])) { padding: 0; overflow: hidden; }
+#settings-appearance {
+  --gutter: clamp(32px, 4vw, 72px);
+  display: grid; height: 100%; grid-template-rows: minmax(0, 1fr) auto;
+}
+.appearance-scroll { overflow-y: auto; padding: 34px var(--gutter) 18px; }
+#settings-appearance h2 { margin: 18px 0 10px; }
+.theme-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.theme-options button {
+  position: relative; text-align: left; font-size: 14px; font-weight: 500; border-radius: 14px;
+  padding: 5px 5px 8px; text-indent: 7px; background: var(--ui-surface);
+}
+.theme-options button:hover { background: var(--ui-hover); }
+.theme-options [aria-pressed=true] {
+  border-color: var(--ui-accent); box-shadow: 0 0 0 1px var(--ui-accent);
+}
+.theme-options [aria-pressed=true]::after {
+  content: ""; position: absolute; right: 14px; bottom: 16px; width: 11px; height: 5px;
+  border: solid var(--ui-accent); border-width: 0 0 2px 2px; transform: rotate(-45deg);
+}
+.theme-options span {
+  display: block; position: relative; height: 62px; overflow: hidden; margin-bottom: 6px;
+  border-radius: 9px; border: 1px solid #1825381c;
+  background: linear-gradient(90deg, var(--ui-panel) 21%, var(--ui-bg) 21%);
+}
+.theme-options span::before, .theme-options span::after {
+  content: ""; position: absolute; border-radius: 10px; height: 16%; background: var(--theme-fill);
+}
+.theme-options span::before { left: 29%; width: 42%; top: 25%; background: var(--ui-muted); opacity: .78; }
+.theme-options span::after { width: 31%; right: 9%; top: 54%; }
+.accent-row, #accent-swatches, .wall-row, .wall-row button, .wall-controls label {
+  display: flex; align-items: center; gap: 12px;
+}
+.accent-row, .background-box {
+  padding: 14px 16px; border-radius: 15px; border: 1px solid var(--ui-edge); background: var(--ui-surface);
+}
+.accent-row, .background-box + .background-box { margin-top: 12px; }
+.accent-row { padding-block: 10px; }
+.accent-row > label:first-child, .background-box strong { font-weight: 500; margin-right: auto; }
+#accent-swatches button, .color-wheel {
+  width: 22px; height: 22px; border-radius: 50%; padding: 0; border: 1px solid var(--ui-edge);
+}
+.color-wheel { position: relative; background: conic-gradient(#ff8883, #ffdb6a, #6aedaf, #569cff, #c783f7, #ff8883); }
+#accent-custom { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; opacity: 0; cursor: pointer; }
+#accent-swatches [aria-pressed=true], .color-wheel:focus-within,
+.accent-row:not(:has([aria-pressed=true])) .color-wheel { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
+#accent-reset, .wall-row button { font-size: 14px; }
+#accent-reset, .wall-row .flat-action { background: none; border-color: transparent; color: var(--ui-muted); }
+#accent-reset[aria-pressed=true], #accent-reset:hover, .wall-row .flat-action:hover { color: var(--ui-accent); }
+#accent-reset[aria-pressed=true]::before { content: "✓ "; }
+.wall-row button { flex: none; gap: 7px; }
+.wall-row .icon { width: 16px; height: 16px; }
+.wall-row strong { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#appearance-avatar { width: 34px; height: 34px; font-size: 15px; }
+.wall-preview {
+  --wallpaper: url("starfield.jpg");
+  height: 126px; display: flex; flex-direction: column; justify-content: center; gap: 10px;
+  border-radius: 11px; padding-inline: 19px; margin-bottom: 12px; background-color: var(--ui-bg);
+}
+.wall-preview span {
+  padding: 5px 12px; border: 1px solid var(--ui-edge); font-size: 13px; border-radius: 16px;
+  align-self: flex-start; background: color-mix(in srgb, var(--ui-base) 88%, transparent);
+}
+.wall-preview span + span { align-self: flex-end; background: var(--ui-active); }
+.wall-controls label { margin-block: 9px; font-size: 14px; }
+.wall-controls input { flex: 1; margin-left: auto; max-width: 68%; padding: 0; cursor: pointer; }
+.wall-controls output { min-width: 4em; text-align: right; font-variant-numeric: tabular-nums; }
+.wall-controls small { color: var(--ui-muted); }
+#settings-appearance .settings-actions {
+  background: var(--ui-base); padding: 12px max(var(--gutter), (100% - 680px) / 2);
+  margin-top: 0; border-top: 1px solid var(--ui-edge);
+}
+#appearance-status { flex: 1; min-width: 8em; overflow-wrap: anywhere; }
+@media (max-width: 850px) {
+  .theme-options { gap: 8px; }
+  .theme-options span { height: 43px; }
+  .accent-row, .wall-row, #accent-swatches { gap: 8px; }
+  .accent-row, .background-box { padding: 10px; }
+  .wall-row button { padding-inline: 7px; }
+  .wall-preview { height: 104px; }
+  #settings-appearance { --gutter: 28px; }
+  .appearance-scroll { padding-top: 20px; }
+  #settings-appearance .settings-actions { padding-block: 7px; }
+}

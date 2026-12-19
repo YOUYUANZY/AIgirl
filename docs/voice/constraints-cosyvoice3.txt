@@ -1,0 +1,4 @@
+# Whisper 的隔离构建需要 pkg_resources。
+setuptools==75.8.0
+# ONNX Runtime 1.18 使用 NumPy 1.x ABI。
+numpy==1.26.4

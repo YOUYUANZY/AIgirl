@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>技能</title>
+  <link rel="stylesheet" href="/native/ui/theme.css">
+  <script src="/native/ui/theme.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="/native/ui/expand-field.css">
+  <script defer src="/native/ui/expand-field.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+<main>
+  <header class="bar">
+    <nav class="tabs" aria-label="技能设置范围">
+      <button id="global" aria-pressed="true">全局技能</button>
+      <button id="session" aria-pressed="false">当前伴侣</button>
+    </nav>
+    <span id="budget"></span>
+  </header>
+  <p id="notice" role="status" aria-live="polite">正在读取技能…</p>
+  <p id="limit-warning" role="alert" hidden></p>
+  <div id="library" class="layout" hidden>
+    <aside>
+      <div class="bar"><h2>技能库</h2><button id="new">＋ 新建技能</button></div>
+      <input id="filter" type="search" placeholder="查找技能或工具" aria-label="查找技能或工具">
+      <div id="rows"></div>
+    </aside>
+    <section id="editor">
+      <div class="bar">
+        <h2 id="heading">编辑技能</h2>
+        <label class="toggle"><input type="checkbox" id="enabled">全局默认开启</label>
+      </div>
+      <p class="hint">所有启用此技能的伴侣共用同一份正文。</p>
+      <label id="title-field">技能名称<input id="title" autocomplete="off"></label>
+      <div class="bar"><label for="body">技能正文</label><expand-field for="body" label="技能正文"></expand-field></div>
+      <textarea id="body" rows="6" placeholder="说明何时使用工具、如何操作、遇到问题怎么办。"></textarea>
+      <p class="hint">支持 Markdown。正文会随聊天请求发给模型并记入操作日志，请勿填写密钥。</p>
+      <div class="bar"><h3>必要工具</h3><span class="hint">全部可用时才提供技能</span></div>
+      <p id="tool-error" role="alert" hidden></p>
+      <div id="tools"></div>
+      <footer>
+        <button id="restore">恢复内置正文</button>
+        <button id="delete" class="danger" hidden>删除技能</button>
+        <span id="dirty"></span>
+        <button id="discard">放弃修改</button>
+        <button id="save" class="primary">保存到全局</button>
+      </footer>
+    </section>
+  </div>
+  <section id="personal" hidden>
+    <div class="bar"><h2 id="companion">当前伴侣</h2><span id="draft-flag"></span></div>
+    <p class="hint">只调整这位伴侣的启停，选择后立即保存。正文、必要工具在全局统一维护。</p>
+    <div id="choices"></div>
+    <section class="preview">
+      <h2>预览已保存效果</h2>
+      <p class="hint">沿用当前聊天模式和预设。仅本地试算，不发送消息，不调用模型。正式发话还需工具加载成功。</p>
+      <div id="trial">
+        <input id="sample" aria-label="试算消息" placeholder="输入一句话试算" required>
+        <button id="preview" class="primary">预览</button>
+      </div>
+      <div id="result" aria-live="polite" hidden>
+        <div id="reasons"></div>
+        <pre id="material" hidden></pre>
+      </div>
+    </section>
+  </section>
+</main>
+<dialog id="confirm">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-copy"></p>
+  <div class="bar"><button id="cancel" value="cancel" autofocus>取消</button><button id="confirm-ok" value="ok"></button></div>
+</dialog>
+</body>
+</html>

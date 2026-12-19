@@ -1,0 +1,10 @@
+{
+  "id": "skills",
+  "title": "技能",
+  "version": "1.0.1",
+  "host_api": 1,
+  "requires": ["context", "material_sources", "private_data", "command", "page", "page_data",
+               "page_state", "tool_catalog", "turn_preview"],
+  "backend": "plugin.py",
+  "frontend": "ui/index.html"
+}

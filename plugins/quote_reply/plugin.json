@@ -1,0 +1,10 @@
+{
+  "id": "quote_reply",
+  "title": "引用回复",
+  "version": "1.0.0",
+  "host_api": 1,
+  "requires": [
+    "message_quote"
+  ],
+  "backend": "plugin.py"
+}

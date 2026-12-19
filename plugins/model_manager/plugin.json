@@ -1,0 +1,8 @@
+{
+  "id": "model_manager",
+  "title": "模型管理",
+  "version": "1.3.4",
+  "host_api": 1,
+  "requires": ["page", "model_config", "model_connection_catalog"],
+  "frontend": "ui/index.html"
+}

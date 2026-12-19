@@ -1,0 +1,9 @@
+{
+  "id": "memory", "title": "记忆", "version": "1.3.0", "host_api": 1,
+  "backend": "plugin.py", "frontend": "ui/index.html",
+  "requires": [
+    "context", "material_sources", "plugin_paths", "history", "tool", "tool_definitions", "interactive_reply",
+    "session_job", "model_use", "tool_subturn", "model_use_status", "dispatch_input",
+    "command", "placement", "page", "page_data", "page_state", "turn_preview", "cancellation"
+  ]
+}

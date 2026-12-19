@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>工具管理</title>
+  <link rel="stylesheet" href="/native/ui/theme.css">
+  <script src="/native/ui/theme.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+  <link rel="stylesheet" href="/native/ui/expand-field.css">
+  <script defer src="/native/ui/expand-field.js"></script>
+</head>
+<body><main id="app">
+<header><div class="seg" aria-label="编辑范围"><button id="global">全局默认</button><button id="session">当前伴侣</button></div>
+<select id="delivery" aria-label="预览聊天模式"><option value="">跟随聊天模式</option><option value="interactive">即时聊天</option><option value="synchronous">同步聊天</option></select></header>
+<p id="notice" role="status"></p>
+<div class="layout"><section class="list" aria-label="工具目录"><div class="tools"><input type="search" id="search" aria-label="查找工具" placeholder="查找工具、函数名或来源"><select id="filter" aria-label="筛选"><option value="all">全部工具</option><option value="custom">有覆盖</option><option value="off">当前不可用</option></select></div><div id="rows"></div></section>
+<section id="editor" class="editor" hidden><button id="back" class="quiet">‹ 工具列表</button><header><div><h2 id="title"></h2><code id="name"></code></div><span id="owner"></span></header>
+<p id="availability"></p><div id="fields"></div><details><summary>提供方原始定义</summary><expand-field for="original" label="提供方原始定义"></expand-field><pre id="original"></pre></details><details><summary>当前上下文的模型声明</summary><expand-field for="schema" label="当前模型声明"></expand-field><pre id="schema"></pre></details></section></div>
+<footer id="actions" class="actions" hidden><span id="changes"></span><button id="discard">放弃草稿</button><button id="preview">预览变更</button><button id="save" class="primary">保存</button></footer>
+<dialog id="comparison"><header><h2>预览变更</h2><button id="close-preview">关闭</button></header><p id="context" class="muted"></p><div id="difference"></div></dialog></main></body></html>

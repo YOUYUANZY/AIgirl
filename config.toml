@@ -1,0 +1,37 @@
+[harness_host]
+# 本机回环端口，0 表示由系统分配。
+port = 0
+# 相对于项目或发行目录的状态、历史媒体和插件数据根。
+data_root = "storage/harness_host"
+# 同一次操作共享的模型步骤上限。
+max_model_steps = 999
+# 桌面可见聊天的回复状态刷新间隔，单位毫秒。
+reply_poll_interval_ms = 400
+# 可见聊天空闲时的查询间隔；发送中和重新获焦时及时检查。
+reply_idle_poll_interval_ms = 2000
+# 编辑器每次读取的样本条目与字符上限。
+fact_sample_items = 20
+fact_sample_chars = 2000
+# 连接测试使用一次短回复，按此值和模型设置取较小的输出上限。
+model_test_max_output_tokens = 64
+
+# 聊天照片解码的像素数上限；送给模型的静态预览按长边等比缩小。
+photo_max_pixels = 32000000
+photo_model_edge = 1600
+# 本机聊天背景保存时的长边上限，单位为像素。
+background_max_edge = 2560
+
+[harness_host.chat_pacing]
+input_wait_ms = 800
+continue_wait_ms = 1200
+simulate_typing = false
+characters_per_second = 12
+max_typing_ms = 4000
+split_lines = true
+
+[harness_host.model]
+name = ""
+base_url = ""
+api_key_env = "CHAT_API_KEY"
+timeout_seconds = 120
+tools = false

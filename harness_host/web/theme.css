@@ -1,0 +1,64 @@
+/* 宿主和插件共用的主题。自选强调色由 theme.js 计算配套前景。 */
+:root, [data-theme="starfield"] {
+  color-scheme: dark;
+  --ui-bg: #111d32;
+  --ui-base: #0e192c;
+  --ui-panel: #22324c;
+  --ui-text: #f3f7ff;
+  --ui-muted: #c4d1e6;
+  --theme-fill: #b9d1ff;
+  --theme-ink: #172c4d;
+}
+[data-theme="pine"] {
+  color-scheme: dark;
+  --ui-bg: #101f20;
+  --ui-base: #0c1b1d;
+  --ui-panel: #213838;
+  --ui-text: #edf8f3;
+  --ui-muted: #c4dcd6;
+  --theme-fill: #97ddc3;
+  --theme-ink: #0d3431;
+}
+[data-theme="mist"] {
+  color-scheme: light;
+  --ui-bg: #e9f1f3;
+  --ui-base: #f2f7f8;
+  --ui-panel: #fff;
+  --ui-text: #202f40;
+  --ui-muted: #44596c;
+  --theme-fill: #225f99;
+  --theme-ink: #fff;
+}
+[data-theme="rose"] {
+  color-scheme: light;
+  --ui-bg: #f5ebec;
+  --ui-base: #fff8f7;
+  --ui-panel: #fffcfc;
+  --ui-text: #422e3d;
+  --ui-muted: #674d5b;
+  --theme-fill: #943956;
+  --theme-ink: #fff;
+}
+:root {
+  --ui-surface: color-mix(in srgb, var(--ui-panel) 92%, transparent);
+  --ui-input: var(--ui-base);
+  --ui-edge: color-mix(in srgb, var(--ui-text) 16%, transparent);
+  --ui-fill: var(--theme-fill);
+  --ui-on-fill: var(--theme-ink);
+  --ui-accent: var(--theme-fill);
+  --ui-active: color-mix(in srgb, var(--ui-panel) 86%, var(--ui-accent));
+  --ui-hover: color-mix(in srgb, var(--ui-panel) 92%, var(--ui-text));
+  --ui-danger: #ffb8bf;
+  --ui-warning: #ffcf8f;
+  --ui-success: #99ebcd;
+  --ui-shadow: 0 14px 50px #02091245;
+  --ui-scrim: #050d1b80;
+  accent-color: var(--ui-accent);
+}
+:root[data-mode="light"] {
+  --ui-danger: #a42c42;
+  --ui-warning: #844603;
+  --ui-success: #126349;
+  --ui-shadow: 0 14px 50px #202d411f;
+  --ui-scrim: #19243852;
+}

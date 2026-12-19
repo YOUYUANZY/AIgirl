@@ -1,0 +1,14 @@
+
+-r ../harness/requirements.txt
+fastapi==0.139.1
+uvicorn==0.51.0
+python-multipart==0.0.32
+langchain-openai==1.6.2
+openai==2.45.0
+python-dotenv==1.2.2
+jsonschema==4.26.0
+tomlkit==0.15.1
+tiktoken==0.14.0
+regex==2026.9.10
+
+Pillow==12.2.0

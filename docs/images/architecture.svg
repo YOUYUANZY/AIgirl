@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="340" viewBox="0 0 1000 340" role="img" aria-labelledby="title desc">
+  <title id="title">AIgirl 系统架构</title>
+  <desc id="desc">桌面客户端通过回环 HTTP 访问 Python 宿主。宿主使用执行内核运行模型和工具，持久化消息并加载插件。插件可通过宿主按需启动独立工作进程。</desc>
+  <defs>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r="1" fill="#dce4ef"/>
+    </pattern>
+    <marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+      <path d="M0 0 7 3.5 0 7Z" fill="#526b89"/>
+    </marker>
+    <style>
+      text{font-family:"Segoe UI","Microsoft YaHei",sans-serif;fill:#122b46}
+      .panel{fill:white;stroke:#b9cbde;stroke-width:1.5}
+      .title{font-size:21px;font-weight:650}
+      .detail{font-size:16px;fill:#405970}
+      .edge{font-size:15px;fill:#365271;text-anchor:middle}
+      .wire{stroke:#526b89;stroke-width:2;fill:none;marker-end:url(#tip)}
+      .icon{stroke:#305d9b;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;fill:none}
+      .extension{fill:#f2fbf9;stroke:#7cbbb1;stroke-width:1.5}
+    </style>
+  </defs>
+  <rect width="1000" height="340" rx="16" fill="#f5f8fc"/>
+  <rect width="1000" height="340" rx="16" fill="url(#dots)"/>
+  <path class="wire" d="M274 86H372"/>
+  <path class="wire" d="M624 86H722"/>
+  <path class="wire" d="M414 136V160Q414 170 404 170H160Q150 170 150 180V200"/>
+  <path class="wire" d="M500 136V200"/>
+  <path class="wire" d="M624 264H722"/>
+  <g class="edge">
+    <text x="324" y="74">本机 HTTP</text>
+    <text x="675" y="74">执行回合</text>
+    <text x="283" y="159">持久化</text>
+    <text x="548" y="175">插件 SDK</text>
+    <text x="675" y="252">按需调用</text>
+  </g>
+  <g transform="translate(26 26)">
+    <rect width="248" height="110" rx="12" class="panel"/>
+    <g class="icon" transform="translate(20 19)"><rect width="24" height="17" rx="2"/><path d="M12 17v5m-6 0h12"/></g>
+    <text x="56" y="38" class="title">桌面客户端</text>
+    <text x="20" y="67" class="detail">Rust · Tauri 2 · WebView2</text>
+    <text x="20" y="91" class="detail">窗口管理与消息展示</text>
+  </g>
+  <g transform="translate(376 26)">
+    <rect width="248" height="110" rx="12" fill="#173e6c"/>
+    <g class="icon" transform="translate(20 19)" style="stroke:#9edbf8"><rect width="24" height="9" rx="2"/><rect y="13" width="24" height="9" rx="2"/><path d="M5 4.5h2M5 17.5h2"/></g>
+    <text x="56" y="38" class="title" style="fill:white">应用宿主</text>
+    <text x="20" y="67" class="detail" style="fill:#deedff">Python · FastAPI</text>
+    <text x="20" y="91" class="detail" style="fill:#deedff">会话、消息发布与插件管理</text>
+  </g>
+  <g transform="translate(726 26)">
+    <rect width="248" height="110" rx="12" class="panel"/>
+    <g class="icon" transform="translate(20 19)"><path d="M4 12 12 4l9 8-9 8Z"/><circle cx="4" cy="12" r="3" fill="white"/><circle cx="12" cy="4" r="3" fill="white"/><circle cx="21" cy="12" r="3" fill="white"/><circle cx="12" cy="20" r="3" fill="white"/></g>
+    <text x="56" y="38" class="title">执行内核</text>
+    <text x="20" y="67" class="detail">LangChain · LangGraph</text>
+    <text x="20" y="91" class="detail">模型调用、工具循环与计量</text>
+  </g>
+  <g transform="translate(26 204)">
+    <rect width="248" height="110" rx="12" class="panel"/>
+    <g class="icon" transform="translate(20 19)"><ellipse cx="12" cy="4" rx="11" ry="4"/><path d="M1 4v15a11 4 0 0 0 22 0V4M1 11a11 4 0 0 0 22 0"/></g>
+    <text x="56" y="38" class="title">本地存储</text>
+    <text x="20" y="67" class="detail">SQLite · 文件系统</text>
+    <text x="20" y="91" class="detail">消息、媒体与操作记录</text>
+  </g>
+  <g transform="translate(376 204)">
+    <rect width="248" height="110" rx="12" class="extension"/>
+    <g class="icon" transform="translate(20 19)" style="stroke:#107564"><rect width="9" height="9" rx="2"/><rect y="14" width="9" height="9" rx="2"/><rect x="14" y="14" width="9" height="9" rx="2"/><path d="M14 4.5h9M18.5 0v9"/></g>
+    <text x="56" y="38" class="title">功能插件</text>
+    <text x="20" y="67" class="detail">Python · Web 页面</text>
+    <text x="20" y="91" class="detail">记忆、预设、语音等扩展</text>
+  </g>
+  <g transform="translate(726 204)">
+    <rect width="248" height="110" rx="12" class="extension"/>
+    <g class="icon" transform="translate(20 19)" style="stroke:#107564"><rect width="24" height="21" rx="3"/><path d="m5 6 5 4-5 4m8 1h6"/></g>
+    <text x="56" y="38" class="title">独立工作进程</text>
+    <text x="20" y="67" class="detail">V8 · PyAV · sherpa-onnx</text>
+    <text x="20" y="91" class="detail">加载插件专用依赖</text>
+  </g>
+</svg>
