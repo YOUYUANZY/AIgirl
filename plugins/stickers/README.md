@@ -34,4 +34,4 @@
 
 在「插件 → 管理插件 → 安装或更新」选择 ZIP，重开桌面后生效。从本目录运行以下命令打包。
 
-    python -m zipfile -c ../../runtime/plugin-packages/stickers-1.2.2.zip plugin.json plugin.py config.toml library.py index.html stickers.js style.css
+    python -m zipfile -c ../../runtime/plugin-packages/stickers-1.2.3.zip plugin.json plugin.py config.toml library.py index.html stickers.js style.css

@@ -1,7 +1,7 @@
 {
   "id": "stickers",
   "title": "表情",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "host_api": 1,
   "requires": [
     "page",

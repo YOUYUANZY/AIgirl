@@ -68,6 +68,17 @@
     <p id="option-feedback" role="status"></p>
   </dialog>
   <input id="avatar-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+  <dialog id="transcription-confirm" aria-labelledby="upload-title" aria-describedby="upload-info">
+    <h2 id="upload-title">把本段录音交给云端转写？</h2>
+    <p id="upload-service"></p>
+    <p id="upload-info">将上传本段录音和转写设置，包括你填写的提示词。最多请求一次，可能收费。转写文字会填入草稿。</p>
+    <p class="hint">始终允许后，在这台设备的当前实例中，所有伴侣使用该服务时都不再询问。可在录音处改回每次询问。</p>
+    <footer>
+      <button id="cancel-upload" type="button" autofocus>取消</button>
+      <button id="allow-once" type="button">仅这一次</button>
+      <button id="allow-always" type="button">始终允许</button>
+    </footer>
+  </dialog>
   <dialog id="avatar-dialog" aria-labelledby="avatar-title">
     <h2 id="avatar-title"></h2>
     <canvas id="avatar-preview" width="256" height="256" aria-label="头像预览"></canvas>
@@ -113,6 +124,10 @@
         <div class="attachments">
           <div id="draft-image" class="draft-quote" hidden></div>
           <div id="draft-quote" class="draft-quote" hidden></div>
+        </div>
+        <div id="recording-destination" hidden>
+          <span id="recording-provider" role="status"></span>
+          <button id="ask-each-recording" type="button" hidden>改为每次询问</button>
         </div>
         <div class="compose-line">
           <div class="media-tools">
@@ -247,8 +262,19 @@
             <legend><h1>默认模型</h1></legend>
             <p id="configured-default"></p>
             <h2>模型连接</h2>
+            <p>清空根地址可选常用服务。请核对账号所在地区和模型 ID，官方地址会自动识别协议。</p>
             <div class="settings-fields">
-              <label>API 根地址<input id="basic-address" type="url" placeholder="https://…/v1" required spellcheck="false"></label>
+              <label>API 根地址<input id="basic-address" type="url" list="official-model-urls" placeholder="https://…/v1" required spellcheck="false"></label>
+              <datalist id="official-model-urls">
+                <option value="https://api.openai.com/v1">OpenAI</option>
+                <option value="https://api.deepseek.com">DeepSeek</option>
+                <option value="https://generativelanguage.googleapis.com/v1beta">Gemini</option>
+                <option value="https://api.anthropic.com/v1">Claude</option>
+                <option value="https://open.bigmodel.cn/api/paas/v4">智谱 GLM</option>
+                <option value="https://dashscope.aliyuncs.com/compatible-mode/v1">通义千问 · 北京</option>
+                <option value="https://api.moonshot.cn/v1">Kimi</option>
+                <option value="https://openrouter.ai/api/v1">OpenRouter</option>
+              </datalist>
               <label>API Key<input id="basic-key" type="password" autocomplete="new-password" spellcheck="false"></label>
               <label>模型名称<input id="basic-model" required maxlength="240" spellcheck="false"></label>
               <label>请求超时<span class="setting-number"><input id="basic-timeout" type="number" step="1" min="1" required>秒</span></label>

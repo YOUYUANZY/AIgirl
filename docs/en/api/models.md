@@ -66,7 +66,7 @@ The 200 response includes `operation_id`, `revision`, `id`, and `model_calls: 0`
 
 | `action` | Additional parameters |
 | --- | --- |
-| `save_connection` | Supply `connection` as above. The URL and timeout follow the same rules as the default model. Optional `reasoning_protocol` accepts `auto`, `compatible`, `deepseek`, or `openrouter`. Supply `id` to edit a connection. An omitted or empty ID creates a new one. |
+| `save_connection` | Supply `connection` as above. The URL and timeout follow the same rules as the default model. Optional `reasoning_protocol` accepts `auto` (default), `compatible`, `openai`, `deepseek`, `openrouter`, `glm`, `kimi`, `qwen`, `gemini`, `gemini_openai`, or `anthropic`. Supply `id` to edit a connection. An omitted or empty ID creates a new one. |
 | `save_model` | The `model` object requires `name`, `connection_id`, and `provider_model`. Optional fields include positive integers `max_output_tokens` and `context_window_tokens`, a Boolean `tools`, and the `vision` and `reasoning` declarations. Supply `id` to edit a model. An omitted or empty ID creates a new one. |
 | `bind` | Supply `use_id` and `model_id`. Set `model_id` to `null` to clear the selection for an active use or remove an inactive binding. |
 | `save_companion_models` | Supply `model_ids` in the user's preferred order. Newly added models must be available. Duplicates return 422 `chat_model_duplicate`. Removing a model still in use by a companion returns 409 `model_in_use` if it would cease to be a valid candidate. |
@@ -80,9 +80,11 @@ Configuration saves, connection catalog reads, and tests check the revision. A c
 
 **`POST /native/model-config/connection-catalog`** takes a saved `connection_id`, the `revision`, and a `mode`. The `test` mode checks whether the host can retrieve a valid list. The `list` mode also returns a `models` array. An empty list counts as success.
 
-For a real connection, the host makes one catalog request using the saved timeout and process proxy settings. Generic OpenAI-compatible connections use `GET <base_url>/models`. OpenRouter uses `GET <base_url>/models/user`. Fake mode returns a local catalog. Reading the catalog leaves model registrations and bindings unchanged.
+The `reasoning_protocol` field controls request format and authentication at the saved base URL. See the [model guide](../models.md) for automatic HTTPS detection. Native Gemini posts to `/models/{model}:generateContent`, Claude to `/messages`, and Gemini's OpenAI endpoint and the other five providers to `/chat/completions`. Unknown hosts use the generic compatible client. Claude uses `harness_host.anthropic_max_output_tokens` when a registration omits the limit. With older configurations, set a model limit explicitly. Memory uses its assigned model's reasoning defaults.
 
-The 200 response includes `operation_id`, `connection_id`, `revision`, `model_count`, `model_calls: 0`, `fake`, and `duration_ms`. The operation record keeps only a summary. Reusing an operation ID returns 409.
+For a real connection, the host makes one catalog request using the saved timeout and process proxy settings. Native and compatible connections use `GET <base_url>/models`. OpenRouter uses `GET <base_url>/models/user`. Fake mode returns a local catalog. Reading the catalog leaves model registrations and bindings unchanged.
+
+The 200 response includes `operation_id`, `connection_id`, `revision`, `model_count`, `has_more`, `model_calls: 0`, `fake`, and `duration_ms`. When `has_more` is true for native Gemini or Claude, the response and count cover the first page. Register missing models manually. Other connections return false. The operation record keeps only a summary. Reusing an operation ID returns 409.
 
 | Field in `models[]` | Meaning |
 | --- | --- |
@@ -104,7 +106,7 @@ A missing connection returns 404. Missing credentials or a revision conflict ret
 
 Success returns `operation_id`, `model_id`, `revision`, `model_calls`, `has_text`, `cost_usd`, `input_tokens`, `output_tokens`, and `duration_ms`. Unknown costs and usage are `null`. Replaying a completed operation ID returns the original result.
 
-A missing model returns 404. An unavailable test returns 409. Authentication failures, connection failures, and provider rejections return 502. Timeouts return 504.
+A missing model returns 404. An unavailable test returns 409. Authentication failures, connection failures, and provider rejections return 502. Timeouts return 504. Rate limiting returns 502 `model_test_rate_limit`. Truncation, refusal and malformed output return 502 `reply_output_limit`, `model_response_blocked` and `model_response_invalid`, respectively. Requests do not retry or follow redirects. Older Qwen models may count reasoning separately from the `max_tokens` visible output limit.
 
 ## Vision and reasoning
 

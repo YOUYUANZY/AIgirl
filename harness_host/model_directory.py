@@ -9,6 +9,7 @@ from openai import DefaultHttpxClient
 
 from .errors import HostError
 from .models import is_openrouter, read_model_key
+from .providers import NATIVE_ADAPTERS, auth_headers
 from .sdk import VisionInput
 from .reasoning import catalog_reasoning, reasoning_protocol
 
@@ -48,12 +49,18 @@ def directory_vision(item, base_url, router):
 
 
 def directory_entries(body, *, router, protocol, base_url=None):
-    data = body.get("data") if isinstance(body, dict) else None
+    adapter = NATIVE_ADAPTERS.get(protocol)
+    key = adapter.DIRECTORY_KEY if adapter else "data"
+    data = body.get(key) if isinstance(body, dict) else None
     if not isinstance(data, list):
         raise HostError("connection_catalog_invalid", "服务商没有返回有效的模型目录", 502)
     entries = {}
     for item in data:
-        model_id = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(item, dict):
+            continue
+        if adapter:
+            item = adapter.directory_entry(item)
+        model_id = item.get("id")
         if not isinstance(model_id, str) or not model_id.strip() or model_id in entries:
             continue
         name = item.get("name")
@@ -63,9 +70,11 @@ def directory_entries(body, *, router, protocol, base_url=None):
         provider = provider if isinstance(provider, dict) else {}
         endpoints = item.get("endpoints") if router else None
         parameters = item.get("supported_parameters")
-        reasoning = catalog_reasoning(item, protocol)
+        reasoning = item.get("reasoning") if adapter else catalog_reasoning(item, protocol)
         vision = directory_vision(item, base_url, router)
         chat = "/api/v1/chat/completions" in endpoints if isinstance(endpoints, list) and endpoints else None
+        if adapter:
+            chat = item.get("chat")
         entries[model_id] = {
             "id": model_id, "name": name.strip() if isinstance(name, str) and name.strip() else model_id,
             "context_window_tokens": (token_count(item.get("context_length"))
@@ -93,14 +102,14 @@ def read_directory(project, connection, url, *, fake, instance_key=False):
     protocol = reasoning_protocol(connection.base_url, connection.reasoning_protocol)
     if fake:
         return directory_entries({"data": [{"id": "local-fake-chat", "name": "本地假模型"}]},
-                                 router=router, protocol=protocol)
+                                 router=router, protocol="compatible"), False
     key = read_model_key(project, connection.api_key_env, instance=instance_key)
     if not key:
         raise HostError("connection_key_missing", f"缺少模型连接变量 {connection.api_key_env}", 409)
     try:
         with DefaultHttpxClient(proxy=os.environ.get("OPENAI_PROXY") or None, follow_redirects=False,
                                 timeout=connection.timeout_seconds) as client:
-            response = client.get(url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+            response = client.get(url, headers={**auth_headers(protocol, key), "Accept": "application/json"})
     except TimeoutException as error:
         raise HostError("connection_catalog_timeout", "读取服务商模型目录超时", 504) from error
     except RequestError as error:
@@ -118,4 +127,6 @@ def read_directory(project, connection, url, *, fake, instance_key=False):
         body = json.loads(response.content, parse_float=Decimal)
     except (ValueError, RecursionError, DecimalException) as error:
         raise HostError("connection_catalog_invalid", "服务商没有返回有效的模型目录", 502) from error
-    return directory_entries(body, router=router, protocol=protocol, base_url=connection.base_url)
+    entries = directory_entries(body, router=router, protocol=protocol, base_url=connection.base_url)
+    adapter = NATIVE_ADAPTERS.get(protocol)
+    return entries, adapter.directory_has_more(body) if adapter else False

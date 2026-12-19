@@ -70,6 +70,8 @@ Invoke-RestMethod "$op/state"
 
 本接口的美元金额是十进制字符串。`"0"` 表示已知为零，`null` 表示费用未知。OpenRouter 聊天响应中有效的 `usage.cost` 以 `provider_reported` 入账。
 
+Claude 输入包括普通输入、缓存创建和缓存读取。Gemini 原生输入含提示与工具提示，输出含可见候选与思考。思考用量是输出中的明细。未报告的用量保留为 `null`，截断和拒绝时仍结算已报告的用量。
+
 ## 单次模型调用
 
 **`GET /native/operations/{operation}/call`** 必填查询参数 `owner` 和 `call_id`。两者来自同一条账本记录。找不到该次调用返回 404，未记录的单值字段为 `null`。

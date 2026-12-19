@@ -85,14 +85,20 @@ Retrieve the thumbnail bytes of a registered asset. A missing image returns 404.
 
 Choose a provider ID from `transcribers` in `GET /native/status`. Send up to 8 MiB (`recording_max_bytes`) of raw audio with `Content-Type: audio/webm` or `audio/wav`.
 
+Local providers keep the original path. If the provider has an `upload_target`, explain the destination and possible charges to the user, then include the exact URL-encoded target in the query.
+
+- For a single recording, append `?upload_target=speech.example.com%2Fworkspace-a&confirm_upload=true`. The host does not store this permission. Skip the request if the user cancels.
+- With [persistent permission](settings.md#recording-upload-permission), append only `?upload_target=speech.example.com%2Fworkspace-a`. The host checks every request. Ask again if the destination changes or permission is revoked. Each cloud transcription makes at most one request with no automatic retries.
+
 The 200 response includes `operation_id` and `text`. The desktop client puts the transcript in a draft. Sending it as a message requires a separate request. The audio is used only for this transcription. The operation result retains the text. The voice plugin can report usage for the calls it makes.
 
 | Status | Cause |
 | --- | --- |
 | 404 | Missing session or provider. |
-| 409 | Duplicate operation ID or a stopped operation. |
+| 409 | Missing destination or consent (`transcription_confirmation_required`), changed destination (`transcription_target_changed`), duplicate operation ID, or a stopped operation. Failed consent checks block the handler. |
 | 413, 415 | File too large or format unsupported. |
-| 422 | Empty audio or no text recognized. |
+| 422 | Empty audio, no recognized text or duplicate or invalid consent parameters. `confirm_upload` accepts only `true` and `false`, defaulting to `false`. |
+| 500, 502, 504 | Permission read error, cloud service failure or timeout. Processing and charges may be unknown after a timeout. |
 
 ## Retrieve and play media
 

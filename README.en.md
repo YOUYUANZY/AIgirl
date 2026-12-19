@@ -26,7 +26,7 @@ Add memory, character presets, or voice when you want them. Have an idea of your
 The current interface is in Simplified Chinese. The guides include the labels you'll see on screen.
 
 1. Download `AIgirl-<version>-Setup.exe` from the [latest release](https://github.com/YOUYUANZY/AIgirl/releases/latest). Choose an empty folder and keep the default selections. The installer includes the runtime for chat.
-2. Launch **AIgirl.exe**. In **Settings → Default model** (设置 → 默认模型), enter your API base URL, API key, and model ID. To interrupt replies and receive multiple chat bubbles, choose a model that supports tool calls and enable interactive chat (即时聊天).
+2. Launch **AIgirl.exe** and open **设置 → 默认模型** (Settings → Default model). Clear the API base URL field to pick a provider, then enter your API key and model ID and save. For interruptions and multi-message replies, choose a model that supports tool calls and enable 即时聊天 (Interactive chat).
 3. Click **＋ 新建** (New) next to **我的伴侣** (My companions). Press **Ctrl + Enter** to send a message and **Enter** to start a new line.
 
 Try sending two messages back to back. By default, AIgirl waits 0.8 seconds after your last message before contacting the model. You can change that delay under **设置 → 聊天节奏** (Settings → Chat timing).
@@ -68,16 +68,18 @@ To see how many model calls went into a reply and how much they cost, select [Lo
 
 ## Model support
 
+**The new model integrations in 1.0.1 are experimental.** We tested chat, memory, and voice with simulated responses. We haven't tested the new integrations with live providers or local speech models. Start with a short message, then try a task that needs tools, such as looking up an old message or writing a journal entry.
+
 | Task | What you'll need |
 | --- | --- |
-| Chat | An OpenAI-compatible Chat Completions endpoint, such as OpenAI, DeepSeek, or OpenRouter. Interactive chat also requires tool calling. |
+| Chat and memory | Choose OpenAI, DeepSeek, Gemini, Claude, GLM, Qwen, Kimi, OpenRouter, or a compatible service. To use a different model for journal entries, set 记忆整理 (Memory organization) under 模型管理 → 用途 (Model manager → Uses). |
 | Images | A model that accepts image input. Register that capability in Model manager to attach a photo to a message or let the model inspect one with a tool. |
-| Speech recognition | SenseVoiceSmall int8 runs locally on the CPU. The Voice plugin includes the decoding and recognition libraries. Download the model separately. |
-| Speech synthesis | Fun-CosyVoice3-0.5B-2512, the engine, a separate Python environment, and a reference recording. Skip these if you only need transcription. |
+| Speech recognition | Use a local model such as SenseVoice or Whisper. For cloud transcription, approve one recording or allow future uploads to the selected service. You can edit the transcript before sending it. |
+| Speech synthesis | Choose a local or cloud voice, or clone a voice locally from a recording you have permission to use. Controls such as speed and emotion depend on the model. |
 
-The [model guide](docs/en/models.md) uses `gpt-4.1-mini` and `deepseek-flash` as examples and explains how to set the base URL, model ID, and tool capabilities.
+Check the [model guide](docs/en/models.md) for provider URLs and example model IDs. If you use a gateway, choose the protocol the gateway accepts.
 
-Chats and media are stored on your computer. If you use a cloud model, the provider receives any messages, images, and memories included in the request and may charge for inference.
+Chats and media are stored on your computer. Cloud providers receive any messages, images, and memories included in a request. Cloud transcription sends the recording, while cloud synthesis sends the text to read and the voice settings. Each request may incur charges. The Voice plugin includes audio decoding and sherpa-onnx. Supply your own local models as described in [Voice setup](docs/en/voice/README.md).
 
 ## Design
 

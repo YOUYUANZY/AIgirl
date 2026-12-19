@@ -157,6 +157,16 @@ Declare `transcription` and register `registry.transcriber(name, title, handler)
 
 Blank text ends the operation with `speech_not_recognized`. On success the desktop app appends the text to the draft where recording started. Recording bytes are used only for this transcription.
 
+Keep the three arguments for local recognition. If the handler sends recordings to an external service, declare its destination with the keyword-only `upload_target` argument. Give each service a distinct provider ID and a recognizable name.
+
+```python
+registry.transcriber("local", "Local transcription", local_handler)
+registry.transcriber("cloud", "Cloud transcription (charges may apply)", cloud_handler,
+                     upload_target="speech.example.com/workspace-a")
+```
+
+Use a public host or service identifier that includes the region or workspace when relevant. The string must be 1–255 characters long. Each slash-separated segment starts with an ASCII letter or digit and may also contain `.`, `_` and `-`. The identifier appears in the consent prompt, settings and operation details. Keep credentials, full URLs and query parameters out of it. Send the recording only to the registered destination. Register again if the destination changes. For each recording the host checks the provider, destination and [one-time or persistent permission](../api/media.md#transcribe-a-recording) before calling the handler. Persistent permission covers all companions in this instance. Users can switch back to asking each time.
+
 ## Turn snapshot
 
 `ctx.turn` is a read-only snapshot of the current chat turn or preview. It exposes `operation_id, session_id, role_id, model_id, mode, input, tools, limits, now, input_created_at`. A preview has no operation ID. Step information includes `max, used, reserved_for_main, source`. Each model limit records its source, with unknown values left as `None`.

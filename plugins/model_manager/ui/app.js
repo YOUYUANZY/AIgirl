@@ -183,7 +183,7 @@ function renderModels() {
 function renderConnections() {
   const list = byId("connection-list");
   list.replaceChildren();
-  if (!snapshot.connections.length) list.append(node("p", "添加 OpenAI 兼容服务的 API 地址和密钥变量名。", "empty"));
+  if (!snapshot.connections.length) list.append(node("p", "添加服务商的 API 根地址和密钥变量名。", "empty"));
   for (const connection of snapshot.connections) {
     const controls = node("div", null, "actions");
     const test = button("测试连通", () => void queryDirectory(connection, "test"));
@@ -204,7 +204,7 @@ async function queryDirectory(connection, mode) {
   try {
     const result = await request("connection_catalog", {connection_id: connection.id, revision: snapshot.revision, mode});
     const source = result.fake ? "假模型目录已返回" : "模型目录已连通";
-    report(`${source}，${result.model_count} 个模型，${result.duration_ms} 毫秒。模型调用 0 次。操作 ${result.operation_id}`);
+    report(`${source}，${result.has_more ? "首批 " : ""}${result.model_count} 个模型，${result.duration_ms} 毫秒。模型调用 0 次。操作 ${result.operation_id}`);
     if (mode === "list") {
       directory = {connection, result};
       byId("directory-title").textContent = `${connection.name}的模型目录`;
@@ -226,7 +226,7 @@ function renderDirectory() {
   const query = byId("directory-search").value.trim().toLowerCase();
   const {connection, result} = directory;
   const models = result.models.filter(({id, name}) => `${name} ${id}`.toLowerCase().includes(query));
-  byId("directory-count").textContent = `显示 ${models.length} / ${result.model_count} 个模型`;
+  byId("directory-count").textContent = `显示 ${models.length} / ${result.model_count} 个模型${result.has_more ? "（仅首批，其他模型可手动登记）" : ""}`;
   const list = byId("directory-list");
   list.replaceChildren();
   if (!models.length) list.append(node("p", query ? "没有匹配的模型。" : "服务商返回的目录为空。", "empty"));

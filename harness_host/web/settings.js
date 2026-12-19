@@ -153,7 +153,7 @@ export function setupSettings({api, feedback, runWithErrorFeedback, refreshModel
     const result = await api("/model-config/connection-catalog", {method: "POST",
       source: "native_desktop.settings_check", body: {revision: model.revision, connection_id: model.connection_id, mode: "test"}});
     if (current(version)) el("connection-result").textContent =
-      (result.fake ? "本地模拟目录" : "目录已连接") + " · " + result.model_count + " 个模型";
+      (result.fake ? "本地模拟目录" : "目录已连接") + " · " + result.model_count + " 个模型" + (result.has_more ? "（仅首批）" : "");
   });
   async function savePrompt(version, text) {
     const result = await api("/settings/chat-prompt", {method: "PUT", source: "native_desktop.settings_prompt",

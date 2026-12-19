@@ -83,19 +83,28 @@
     <label>密钥环境变量名<input name="api_key_env" pattern="[A-Za-z_][A-Za-z0-9_]{0,127}" maxlength="128" required></label>
     <p class="muted hint">密钥值由宿主从运行目录的 .env 或进程环境读取。</p>
     <label>请求超时（秒）<input name="timeout_seconds" type="number" step="1" min="1" required></label>
-    <label>思考协议<select name="reasoning_protocol">
-      <option value="auto">自动识别官方连接</option><option value="compatible">通用兼容</option>
+    <label>接口协议<select name="reasoning_protocol">
+      <option value="auto">自动识别官方连接</option><option value="compatible">通用 OpenAI 兼容</option>
+      <option value="openai">OpenAI · Chat Completions</option>
+      <option value="anthropic">Claude · Messages</option>
+      <option value="gemini">Gemini · generateContent</option>
+      <option value="gemini_openai">Gemini · OpenAI 兼容</option>
+      <option value="glm">智谱 GLM / Z.ai</option>
+      <option value="qwen">通义千问 · 百炼</option>
+      <option value="kimi">Kimi · Moonshot</option>
       <option value="deepseek">DeepSeek 直连</option><option value="openrouter">OpenRouter</option>
     </select></label>
+    <p class="muted hint">中转地址请按实际接口选择。Claude 根地址通常到 /v1，Gemini 原生到 /v1beta，兼容到 /v1beta/openai。</p>
   </template>
   <template id="model-fields">
     <label>显示名称<input name="name" maxlength="240" required></label>
     <label>服务连接<select name="connection_id" required></select></label>
     <label>服务商模型 ID<input name="provider_model" maxlength="240" required></label>
     <div class="two-fields">
-      <label>最大输出 Token<input name="max_output_tokens" type="number" step="1" min="1" placeholder="服务商默认"></label>
+      <label>最大输出 Token<input name="max_output_tokens" type="number" step="1" min="1" placeholder="使用默认上限"></label>
       <label>上下文窗口<input name="context_window_tokens" type="number" step="1" min="1" placeholder="未知"></label>
     </div>
+    <p class="muted hint">Claude 留空时使用宿主配置的上限。旧版千问的输出上限可能仅含正文，思考另计。</p>
     <label class="check"><input name="tools" type="checkbox">支持工具调用</label>
     <label>聊天图片输入<select id="edit-vision"><option value="">未知</option><option value="text">仅文字</option><option value="tool">看图 · 按需读取工具结果</option><option value="user">看图 · 新照片随消息直传</option></select></label>
     <label>每张图片的 Token 预算上界<input id="edit-vision-cost" type="number" min="1" step="1" placeholder="使用已知服务商上界"></label>

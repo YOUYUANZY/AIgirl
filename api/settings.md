@@ -81,6 +81,20 @@
 
 `settings/sidebar.json` 按项原子更新，同一项最后一次成功保存生效。200 响应含完整 `pinned` 数组、`operation_id` 和 `model_calls: 0`。未运行或缺页为 404 `sidebar_page_missing`，读写失败为 500 `sidebar_read_failed` 或 `sidebar_write_failed`。
 
+## 录音上传授权
+
+**`PUT /native/settings/transcriptions/{provider}`**
+
+从 `GET /native/status` 的 `transcribers` 取提供方 `id` 和 `upload_target`。用户选择「始终允许」时提交以下 JSON，将 `allowed` 改为 `false` 可恢复每次询问。选择「仅这一次」时直接使用[录音转写](media.md#录音转写)的确认参数。
+
+```json
+{"upload_target":"speech.example.com/workspace-a","allowed":true}
+```
+
+200 返回 `operation_id`、`provider`、`upload_target`、`upload_allowed` 和 `model_calls: 0`。授权本身不提交录音。每个提供方仅保留一个目标，保存在实例的 `settings/transcriptions.json`，所有伴侣共用。重启、停用或卸载后保留，重装后相同提供方和目标可继续使用。撤销对后续请求生效，已提交的录音无法收回。
+
+提供方缺失返回 404。本机项或接收方变化返回 409。字段缺失、多余、类型不符或目标格式错误返回 422。读写失败返回 500。保存失败时不要提交录音。
+
 ## 系统提示词
 
 **`GET /native/settings/chat-prompt`** 返回即时聊天系统指令 `text`、内容修订 `revision` 和来源 `source`。`builtin` 使用内置内容，`instance` 使用本实例的覆盖内容。

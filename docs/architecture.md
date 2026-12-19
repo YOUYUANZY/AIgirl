@@ -60,7 +60,7 @@ AIgirl 运行在单台 Windows 设备上。桌面程序负责窗口和进程生�
 
 预设使用 V8 执行模板，语音识别依赖 PyAV 和 sherpa-onnx。插件将专用库放在各自的 `dependencies/` 目录，宿主按需启动独立的 Python 进程，使用同一个解释器和各自的模块搜索路径。这样可以分别加载不同版本的库，代价是进程启动和进程间通信的开销。
 
-语音合成另用用户配置的 Python 环境和模型。工作进程用于隔离依赖，仍拥有当前用户的系统权限。只应加载可信插件。参见[进程启动与回收](../harness_host/plugin_workers.py)和[工作进程开发示例](../harness_host/sdk-docs/workers.md)。
+本机语音模型由用户提供。部分合成模型可直接使用插件自带的 sherpa-onnx，CosyVoice 和 Qwen3-TTS 使用另行配置的 Python 环境。云端转写和合成需要配置凭据并获得用户授权，可能产生费用。工作进程用于隔离依赖，仍拥有当前用户的系统权限。只应加载可信插件。参见[进程启动与回收](../harness_host/plugin_workers.py)和[工作进程开发示例](../harness_host/sdk-docs/workers.md)。
 
 ### 为什么聊天和记忆分开
 

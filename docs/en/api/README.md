@@ -87,7 +87,7 @@ Here, `时间线不存在` means “The timeline does not exist.” Branch on th
 | `roles`, `models`, `tools` | Roles may include `model_name` and `interactive`. The latter contains `available`, `model_id`, and `reason`. Look up the effective model for the built-in `native` role per companion. |
 | `pages`, `actions`, `commands`, `placements` | Pages, actions, commands, and UI locations successfully registered at startup. |
 | `reply_poll_interval_ms`, `reply_idle_poll_interval_ms`, `split_chat_lines` | Polling intervals during generation and while idle, in milliseconds, and whether to split chat text into lines. |
-| `message_quote`, `image_libraries`, `transcribers` | Current quoting capability, image libraries, and transcription providers. Each transcriber has an `id` and a `title`. |
+| `message_quote`, `image_libraries`, `transcribers` | Current quoting capability, image libraries, and transcription providers. Each transcriber has an `id` and a `title`. External services also expose `upload_target` (destination) and `upload_allowed` (persistent permission). |
 | `photo_max_bytes`, `recording_max_bytes` | Maximum bytes per photo and per recording. Both limits are currently 8 MiB. |
 
 See [Manage sessions](chat.md#manage-sessions) to create, rename, or permanently delete a companion. [Plugin management](plugins.md#installation-and-activation) explains how installed packages, running versions, and restarts interact. For Python plugins and UI extensions, see the [plugin SDK](../sdk/README.md).
@@ -100,6 +100,7 @@ See [Manage sessions](chat.md#manage-sessions) to create, rename, or permanently
 | <a id="tool-catalog"></a>[Enable or disable tools](turns.md#tool-configuration) | Read the tool catalog, then use the same baseline to preview and commit changes. |
 | <a id="turn-orchestration"></a>[Preview model input](turns.md#preview-model-input) | Inspect the history, preset, and tools for a request without running inference. |
 | <a id="host-settings"></a>[Change the theme or avatar](settings.md) | The host manages appearance, avatars, the sidebar, and chat preferences even when no plugins are installed. |
+| [Transcribe a recording](media.md#transcribe-a-recording) | Allow a single cloud upload or [grant and revoke persistent permission](settings.md#recording-upload-permission). |
 | <a id="model-configuration"></a>[Configure connections, models, and uses](models.md) | Reading a test plan and running an inference test are separate requests. |
 | <a id="companion-model"></a>[Switch chat models](models.md#companion-chat-model) | Select a model and reasoning level per companion. Changes take effect with the next new reply. |
 | <a id="photos-and-libraries"></a>[Send a photo or library image](media.md#send-an-image) | Historical messages use `media_id` to retrieve the copy saved at send time. |

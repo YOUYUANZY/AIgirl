@@ -1,5 +1,5 @@
 {
-  "id": "memory", "title": "记忆", "version": "1.3.0", "host_api": 1,
+  "id": "memory", "title": "记忆", "version": "1.3.1", "host_api": 1,
   "backend": "plugin.py", "frontend": "ui/index.html",
   "requires": [
     "context", "material_sources", "plugin_paths", "history", "tool", "tool_definitions", "interactive_reply",

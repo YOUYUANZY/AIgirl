@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import re
+from types import MappingProxyType
 from typing import Annotated, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -36,7 +37,13 @@ CAPABILITIES = frozenset({"tool", "page", "action", "event", "history", "private
                           "page_download", "page_state", "interactive_reply", "transcription", "turn_policy_state", "context_window", "history_search",
                           "fact_source", "turn_facts", "window_projection", "tool_catalog", "tool_config", "tool_definitions", "message_quote", "image_library", "candidate_images"})
 IDENTIFIER = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*\Z")
-PLACEMENTS = frozenset({"composer.actions", "message.actions", "session.panel", "settings.entries"})
+_PLACEMENT_SCOPES = MappingProxyType({
+    "composer.actions": "session",
+    "message.actions": "message",
+    "session.panel": "session",
+    "settings.entries": "global",
+})
+PLACEMENTS = frozenset(_PLACEMENT_SCOPES)
 HOST_EVENTS = frozenset({"reply_published", "message_published", "operation_finished", "session_deleted"})
 TRANSFORM_STAGES = frozenset({"before_store", "display", "speech"})
 MATERIAL_POSITIONS = frozenset({"before_history", "before_current_input"})
@@ -121,6 +128,15 @@ class Provider:
 class Transcriber:
     title: str
     handler: Callable
+    upload_target: str | None = None
+
+
+def transcription_target(value: str) -> str:
+    """公开接收方可包含工作空间标识，禁止在此处传入完整 URL 或认证信息。"""
+    if (not isinstance(value, str) or len(value) > 255 or
+            not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*)*", value)):
+        raise ValueError("转写接收方须为公开服务标识")
+    return value
 
 
 @dataclass(frozen=True)
@@ -425,10 +441,12 @@ class Registrar:
                              interactive=interactive, available=available, args_schema=args_schema, title=title,
                              definition_mode=definition_mode, requires_tools=dependencies, produces_media=produces_media))
 
-    def transcriber(self, name, title, handler):
+    def transcriber(self, name, title, handler, *, upload_target=None):
         if not isinstance(title, str) or not title.strip() or not callable(handler):
             raise ValueError("语音转写须声明名称和处理回调")
-        return self._register(self.transcribers, name, Transcriber(title, handler))
+        if upload_target is not None:
+            transcription_target(upload_target)
+        return self._register(self.transcribers, name, Transcriber(title, handler, upload_target))
 
     def action(self, name, title, invoke):
         return self._register(self.actions, name, Action(title, invoke))

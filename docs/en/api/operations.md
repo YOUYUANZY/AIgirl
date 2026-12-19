@@ -70,6 +70,8 @@ For explicit OpenRouter tool restrictions, inspect `model_call.tool_choice`. The
 
 This endpoint represents USD amounts as decimal strings. `"0"` means the known cost is zero. A value of `null` means the cost is unknown. The host records valid `usage.cost` values from OpenRouter chat responses as `provider_reported`.
 
+Claude input includes regular input, cache writes and cache reads. Native Gemini input includes prompt and tool-use prompt tokens. Output includes visible candidate and thinking tokens. Reasoning is a breakdown of output. Missing counts remain `null`. Usage reported for truncated or refused responses is still recorded.
+
 ## Individual model calls
 
 **`GET /native/operations/{operation}/call`** requires both `owner` and `call_id` as query parameters. Take them from the same usage record. A missing call returns 404. Unrecorded scalar fields are `null`.

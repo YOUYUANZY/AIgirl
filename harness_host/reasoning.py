@@ -1,18 +1,15 @@
 """聊天模型的推理能力及服务商请求参数。"""
 
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from .errors import HostError
+from .providers import DEEPSEEK_LEVELS, OPENROUTER_LEVELS, Protocol, protocol_rules, reasoning_protocol
 
 
-Protocol = Literal["auto", "compatible", "deepseek", "openrouter"]
 Effort = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
 Choice = Effort | None
-OPENROUTER_LEVELS = ("max", "xhigh", "high", "medium", "low", "minimal")
-DEEPSEEK_LEVELS = frozenset({"low", "high", "max"})
 
 
 class ReasoningCapability(BaseModel):
@@ -32,18 +29,6 @@ class ReasoningCapability(BaseModel):
                        for level in (self.default_effort, self.provider_default_effort))):
             raise ValueError("默认强度须为所登记的有效档位")
         return self
-
-
-def reasoning_protocol(base_url, protocol="auto"):
-    if protocol != "auto":
-        return protocol
-    address = urlsplit(base_url or "")
-    if address.scheme == "https":
-        if address.hostname == "api.deepseek.com":
-            return "deepseek"
-        if address.hostname in {"openrouter.ai", "us.openrouter.ai", "eu.openrouter.ai"}:
-            return "openrouter"
-    return "compatible"
 
 
 def catalog_reasoning(entry, protocol):
@@ -70,13 +55,17 @@ def catalog_reasoning(entry, protocol):
         return None
 
 
-def reasoning_view(capability, protocol):
+def reasoning_view(capability, protocol, model=""):
     if capability is None or capability.mode == "unavailable":
         return {"status": "unsupported" if capability else "unknown"}
-    allowed = {"deepseek": DEEPSEEK_LEVELS, "openrouter": OPENROUTER_LEVELS}.get(protocol)
+    rules = protocol_rules(protocol)
+    allowed = rules.allowed_levels(model)
     if allowed is None or set(capability.levels).difference(allowed):
         return {"status": "unadapted"}
-    return {"status": "ready", "protocol": protocol, **capability.model_dump()}
+    view = {"status": "ready", "protocol": protocol, **capability.model_dump()}
+    if rules.fixed_thinking(model):
+        view["mode"] = "required"
+    return view
 
 
 def effective_reasoning(view, choice):
@@ -92,11 +81,14 @@ def effective_reasoning(view, choice):
             "source": "companion" if choice else "registration" if default else "provider", "protocol": view["protocol"]}
 
 
-def request_reasoning(settings):
+def request_reasoning(settings, model=""):
     enabled, effort = settings["enabled"], settings["effort"]
-    if settings["protocol"] == "deepseek":
-        return {"thinking": {"type": "enabled" if enabled else "disabled"},
-                **({"reasoning_effort": effort} if enabled and effort else {})}
+    rules = protocol_rules(settings["protocol"])
+    if rules.reasoning_field == "reasoning_effort" or rules.fixed_thinking(model):
+        return {"reasoning_effort": effort if enabled else "none"} if effort or not enabled else {}
+    if rules.reasoning_field in ("enable_thinking", "thinking"):
+        flag = enabled if rules.reasoning_field == "enable_thinking" else {"type": "enabled" if enabled else "disabled"}
+        return {rules.reasoning_field: flag, **({"reasoning_effort": effort} if enabled and effort else {})}
     return {"reasoning": {"effort": effort} if enabled and effort else {"enabled": enabled}}
 
 

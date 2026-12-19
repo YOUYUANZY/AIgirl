@@ -192,7 +192,7 @@ class ModelSnapshot:
         if entry is None:
             return reasoning_view(None, "compatible")
         conn = self.saved.connections[entry.connection_id]
-        return reasoning_view(entry.reasoning, reasoning_protocol(conn.base_url, conn.reasoning_protocol))
+        return reasoning_view(entry.reasoning, reasoning_protocol(conn.base_url, conn.reasoning_protocol), entry.provider_model)
 
     def chat_option(self, model_id):
         item = self.options.get(model_id)
@@ -227,7 +227,8 @@ class ModelSnapshot:
 class ModelCatalog:
     """写入由宿主操作锁串行化，读者取得完整配置快照。"""
 
-    def __init__(self, path: Path, project: Path, boot: Model, plugins, *, fake=False, startup=None):
+    def __init__(self, path: Path, project: Path, boot: Model, plugins, *, fake=False, startup=None, anthropic_limit=None):
+        self.anthropic_limit = anthropic_limit
         self.path, self.project, self.boot, self.plugins, self.fake = path, project, boot, plugins, fake
         self.startup = startup or {}
         self.credentials = InstanceCredentials(path.parent, project)
@@ -251,8 +252,11 @@ class ModelCatalog:
 
     def _settings(self, saved, model_id):
         model = saved.models[model_id]
-        return {**saved.connections[model.connection_id].model_dump(), "name": model.provider_model,
-                "max_output_tokens": model.max_output_tokens}
+        connection = saved.connections[model.connection_id]
+        settings = {**connection.model_dump(), "name": model.provider_model, "max_output_tokens": model.max_output_tokens}
+        if model.max_output_tokens is None and reasoning_protocol(connection.base_url, connection.reasoning_protocol) == "anthropic":
+            settings.update(max_output_tokens=self.anthropic_limit, anthropic_default=True)
+        return settings
 
     def _factory(self, settings, *, single_request=False):
         root = self.credentials.directory(settings["base_url"], settings["api_key_env"])
@@ -270,7 +274,7 @@ class ModelCatalog:
             vision = entry.vision and entry.vision.for_endpoint(settings["base_url"], entry.provider_model)
             factory = self._factory(settings)
             managed[key] = Option(entry.name, "managed", Model(
-                factory, limits={"max_output_tokens": entry.max_output_tokens,
+                factory, limits={"max_output_tokens": settings["max_output_tokens"],
                                  "context_window_tokens": entry.context_window_tokens},
                 capabilities=frozenset({"tools"}) if entry.tools else frozenset(), source=str(self.path),
                 generation=GENERATION_FIELDS, vision=vision))
@@ -333,9 +337,9 @@ class ModelCatalog:
             raise HostError("model_missing", "测试需要已保存的模型登记", 404)
         entry = saved.models[model_id]
         settings = self._settings(saved, model_id)
-        cap = min(token_limit, entry.max_output_tokens) if entry.max_output_tokens is not None else token_limit
+        cap = min(token_limit, settings["max_output_tokens"] or token_limit)
         protocol = reasoning_protocol(settings["base_url"], settings["reasoning_protocol"])
-        reasoning = effective_reasoning(reasoning_view(entry.reasoning, protocol), None)
+        reasoning = effective_reasoning(reasoning_view(entry.reasoning, protocol, entry.provider_model), None)
         return {"model_id": model_id, "revision": revision, "model": entry.provider_model,
                 "base_url": settings["base_url"], "text": "请只回复 OK。", "max_output_tokens": cap,
                 "timeout_seconds": settings["timeout_seconds"], "max_calls": 1, "fake": self.fake,
@@ -355,7 +359,7 @@ class ModelCatalog:
     def test_model(self, plan):
         saved, managed = self._current
         model_id = plan["model_id"]
-        settings = {**self._settings(saved, model_id), "max_output_tokens": plan["max_output_tokens"]}
+        settings = {**self._settings(saved, model_id), "max_output_tokens": plan["max_output_tokens"], "anthropic_default": False}
         spec = managed[model_id].model
         return Model(self._factory(settings, single_request=True),
                      limits={**spec.limits, "max_output_tokens": plan["max_output_tokens"]}, source=spec.source,
@@ -408,10 +412,12 @@ class ModelCatalog:
         if update.api_key is not None:
             key_name = self.credentials.stage(update.base_url, update.api_key)
         try:
-            connection = Connection(name="基础 API", base_url=update.base_url, api_key_env=key_name,
-                                    timeout_seconds=update.timeout_seconds)
             if old_connection and old_url == update.base_url:
                 connection = old_connection.model_copy(update={"api_key_env": key_name, "timeout_seconds": update.timeout_seconds})
+            else:
+                protocol = self.startup.get("reasoning_protocol", "auto") if old_url == update.base_url else "auto"
+                connection = Connection(name="基础 API", base_url=update.base_url, api_key_env=key_name,
+                                        timeout_seconds=update.timeout_seconds, reasoning_protocol=protocol)
             model_id = selected if entry else uuid4().hex
             pinned = selected and references(selected)
             shared_model = (selected in saved.companion_models or pinned or

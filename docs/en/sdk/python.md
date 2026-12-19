@@ -162,7 +162,7 @@ registry.model(name, factory, *, available=True, limits=None, capabilities=None,
 
 The zero-argument `factory()` returns a LangChain chat model. With `shared=True`, users can select the model in the binding catalog. The `title` supplies its display name. The `limits` dictionary accepts `input_token_budget`, `max_output_tokens`, and `context_window_tokens`. Values must be positive integers or `None`. List the [generation parameters](chat.md#generation-parameters) the adapter actually supports in `generation`.
 
-Interactive chat requires `tools` in `capabilities`. An explicit empty list means the model has no tool support. Omitting the field preserves legacy tool behavior for synchronous chat. Custom adapters can call `record_model_request(model, request_url=...)` from the SDK at the point of dispatch to record the actual model and endpoint. In-process models can supply just the model name. The host’s OpenAI-compatible adapter handles this automatically.
+Interactive chat requires `tools` in `capabilities`. An explicit empty list means the model has no tool support. Omitting the field preserves legacy tool behavior for synchronous chat. Custom adapters can call `record_model_request(model, request_url=...)` from the SDK at the point of dispatch to record the actual model and endpoint. In-process models can supply just the model name. The host’s built-in adapters handle this automatically.
 
 ### Tool subturns
 

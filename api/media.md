@@ -85,14 +85,20 @@ Invoke-RestMethod $url -Method Post -ContentType $json -Body $body
 
 从 `GET /native/status` 的 `transcribers` 选择提供方 ID。用 `Content-Type: audio/webm` 或 `audio/wav` 发送原始录音，最多 8 MiB（`recording_max_bytes`）。
 
+本机转写沿用原路径。若提供方带 `upload_target`，调用方须在发送前告知用户接收方和可能的费用，并在查询中带上经过 URL 编码的原标识。
+
+- 仅允许本段时加 `?upload_target=speech.example.com%2Fworkspace-a&confirm_upload=true`，宿主不保存这次许可。取消时不提交。
+- 已有[长期许可](settings.md#录音上传授权)时只带 `?upload_target=speech.example.com%2Fworkspace-a`。宿主仍逐次核对。更换目标或撤销后应重新取得确认。每次云端转写最多发送一次，不自动重试。
+
 200 响应含 `operation_id` 和 `text`。桌面端用识别文字填充草稿，发送消息需要另行提交。音频仅用于当次转写，文字保存在操作结果中。语音插件可按实际调用报告用量。
 
 | 状态 | 原因 |
 | --- | --- |
 | 404 | 会话或提供方缺失。 |
-| 409 | 重复操作编号或操作已停止。 |
+| 409 | 缺少接收标识或授权（`transcription_confirmation_required`）、接收方已变（`transcription_target_changed`）、操作编号重复或已停止。授权检查失败时不调用转写处理器。 |
 | 413、415 | 文件过大或格式不受支持。 |
-| 422 | 音频为空或未识别出文字。 |
+| 422 | 音频为空、未识别出文字或授权参数重复、无效。`confirm_upload` 只接受 `true` 和 `false`，缺省为 `false`。 |
+| 500、502、504 | 无法读取授权、云服务失败或超时。超时时服务端处理和费用可能未知。 |
 
 ## 读取和播放媒体
 

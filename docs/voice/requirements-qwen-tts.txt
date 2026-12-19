@@ -1,0 +1,2 @@
+# 先在独立环境中安装匹配的 torch 和 torchaudio。见 README。
+qwen-tts==0.1.1

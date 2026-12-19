@@ -134,7 +134,7 @@
 New-Item -ItemType Directory -Force -Path runtime/plugin-packages | Out-Null
 Push-Location plugins/memory
 try {
-    python -B -m zipfile -c ../../runtime/plugin-packages/memory-1.3.0.zip plugin.json plugin.py recall.py vault.py versions.py history.py replay.py schedule.py tools.py settings.py organizer.py config.toml README.md skills ui
+    python -B -m zipfile -c ../../runtime/plugin-packages/memory-1.3.1.zip plugin.json plugin.py recall.py vault.py versions.py history.py replay.py schedule.py tools.py settings.py organizer.py config.toml README.md skills ui
 } finally {
     Pop-Location
 }

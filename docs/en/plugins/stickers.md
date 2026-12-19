@@ -90,5 +90,5 @@ The library reads usage and visible meanings for each companion in batches from 
 Select the ZIP under **Plugins → Manage plugins → Install or update (插件 → 管理插件 → 安装或更新)**, then restart the desktop app. To build the ZIP, run this command in `plugins/stickers/`.
 
 ```powershell
-python -m zipfile -c ../../runtime/plugin-packages/stickers-1.2.2.zip plugin.json plugin.py config.toml library.py index.html stickers.js style.css
+python -m zipfile -c ../../runtime/plugin-packages/stickers-1.2.3.zip plugin.json plugin.py config.toml library.py index.html stickers.js style.css
 ```

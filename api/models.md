@@ -66,11 +66,13 @@
 
 | `action` | 附加参数 |
 | --- | --- |
-| `save_connection` | `connection` 按上例填写。地址、超时的要求同默认模型设置。`reasoning_protocol` 可省略，取 `auto`、`compatible`、`deepseek` 或 `openrouter`。修改已有连接时附 `id`，省略或为空时新建。 |
+| `save_connection` | `connection` 按上例填写。地址、超时的要求同默认模型设置。`reasoning_protocol` 可省略，取 自动识别 `auto`（默认）、`compatible`、`openai`、`deepseek`、`openrouter`、`glm`、`kimi`、`qwen`、`gemini`、`gemini_openai` 或 `anthropic`。修改已有连接时附 `id`，省略或为空时新建。 |
 | `save_model` | `model` 对象必填 `name`、`connection_id`、`provider_model`。可选正整数 `max_output_tokens`、`context_window_tokens`，布尔 `tools`，以及 `vision`、`reasoning`。修改时附 `id`，省略或为空时新建。 |
 | `bind` | `use_id` 和 `model_id`。将 `model_id` 设为 `null` 可清空启用用途的选择或移除停用用途的绑定。 |
 | `save_companion_models` | `model_ids` 按用户选择排序，新增模型须可用。重复返回 422 `chat_model_duplicate`。移除仍被伴侣使用且将退出有效候选的模型返回 409 `model_in_use`。 |
 | `delete_model`、`delete_connection` | 指定 `id`。仍被使用时返回 409 和引用位置。 |
+
+`reasoning_protocol` 选择整条连接的请求协议和认证方式。官方 HTTPS 根地址见[模型指南](../docs/models.md)。`gemini` 调用 `POST <base_url>/models/{model}:generateContent`，`anthropic` 调用 `POST <base_url>/messages`，`gemini_openai` 和其余五家直连调用 `POST <base_url>/chat/completions`。未知地址默认使用通用兼容客户端。显式选择仅改变协议，保留保存的根地址。Claude 未登记最大输出时使用 `harness_host.anthropic_max_output_tokens`，旧配置缺此项时可手动登记输出上限。记忆整理使用绑定模型的默认思考设置。
 
 ### 冲突与校验错误
 
@@ -80,9 +82,9 @@
 
 **`POST /native/model-config/connection-catalog`** 接收已保存的 `connection_id`、`revision` 和 `mode`。`test` 检查能否取得有效列表，`list` 另返回 `models` 数组。空列表也算成功。
 
-真实连接沿用已保存的超时和进程代理，发起一次目录请求。通用 OpenAI 兼容连接使用 `GET <base_url>/models`，OpenRouter 使用 `GET <base_url>/models/user`。假模型模式返回本地目录。读取目录不会修改模型登记或用途绑定。
+真实连接沿用已保存的超时和进程代理，发起一次目录请求。原生及兼容连接使用 `GET <base_url>/models`，OpenRouter 使用 `GET <base_url>/models/user`。假模型模式返回本地目录。读取目录不会修改模型登记或用途绑定。
 
-200 响应含 `operation_id`、`connection_id`、`revision`、`model_count`、`model_calls: 0`、`fake` 和 `duration_ms`。操作记录只留摘要，复用操作编号返回 409。
+200 响应含 `operation_id`、`connection_id`、`revision`、`model_count`、`has_more`、`model_calls: 0`、`fake` 和 `duration_ms`。原生 Gemini 和 Claude 的 `has_more` 为真时仅返回首批，`model_count` 为本批数量，其他模型可手动登记。其余连接返回 false。操作记录只留摘要，复用操作编号返回 409。
 
 | `models[]` 字段 | 含义 |
 | --- | --- |
@@ -104,7 +106,7 @@
 
 成功响应含 `operation_id`、`model_id`、`revision`、`model_calls`、`has_text`、`cost_usd`、`input_tokens`、`output_tokens` 和 `duration_ms`。费用和用量未知时为 `null`。重放已完成的操作编号可取回原结果。
 
-模型缺失返回 404，测试功能不可用为 409。认证失败、连接失败、服务商拒绝为 502，超时为 504。
+模型缺失返回 404，测试功能不可用为 409。认证失败、连接失败、服务商拒绝为 502，超时为 504。限流返回 502 `model_test_rate_limit`。输出截断、拒绝生成、无效回包分别返回 502 `reply_output_limit`、`model_response_blocked`、`model_response_invalid`。请求不自动重试或跟随重定向。旧版千问的 `max_tokens` 仅限制可见回答，思考可能另计。
 
 ## 图片与思考能力
 

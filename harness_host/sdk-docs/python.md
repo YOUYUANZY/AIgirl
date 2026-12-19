@@ -162,7 +162,7 @@ registry.model(name, factory, *, available=True, limits=None, capabilities=None,
 
 无参 `factory()` 返回 LangChain 聊天模型。`shared=True` 时用户可在用途绑定目录里选择该模型，`title` 是显示名。`limits` 可包含 `input_token_budget`、`max_output_tokens` 和 `context_window_tokens`，取正整数或 `None`。`generation` 列出适配器实际支持的[生成参数](chat.md#生成参数)。
 
-即时聊天要求 `capabilities` 包含 `tools`。显式空数组代表不支持工具。省略时同步聊天保留旧版插件的工具行为。自定义适配器可在真正发送时调用 SDK 的 `record_model_request(model, request_url=...)` 记录模型和地址，进程内模型只填模型名即可。宿主自带的 OpenAI 兼容适配器已处理这一步。
+即时聊天要求 `capabilities` 包含 `tools`。显式空数组代表不支持工具。省略时同步聊天保留旧版插件的工具行为。自定义适配器可在真正发送时调用 SDK 的 `record_model_request(model, request_url=...)` 记录模型和地址，进程内模型只填模型名即可。宿主自带的模型适配器都会记录实际请求。
 
 ### 工具子回合
 

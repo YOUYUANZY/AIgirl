@@ -81,6 +81,20 @@ Cross-origin writes return 403 `origin_invalid`. A missing companion returns 404
 
 The host updates each entry in `settings/sidebar.json` atomically. The last successful save for a given entry wins. The 200 response includes the full `pinned` array, `operation_id`, and `model_calls: 0`. An inactive plugin or a missing page returns 404 `sidebar_page_missing`. Read and write failures return 500 `sidebar_read_failed` or `sidebar_write_failed`.
 
+## Recording upload permission
+
+**`PUT /native/settings/transcriptions/{provider}`**
+
+Get the provider `id` and `upload_target` from `transcribers` in `GET /native/status`. Send this JSON when the user selects **Always allow**. Set `allowed` to `false` to ask each time again. For **Just once**, use the confirmation parameter on [the transcription request](media.md#transcribe-a-recording).
+
+```json
+{"upload_target":"speech.example.com/workspace-a","allowed":true}
+```
+
+The 200 response contains `operation_id`, `provider`, `upload_target`, `upload_allowed` and `model_calls: 0`. Saving permission uploads no audio. The host stores one target per provider in the instance's `settings/transcriptions.json`. All companions share this setting. Restarting, disabling or uninstalling the plugin preserves it. Reinstalling with the same provider and target restores access. Revocation affects future requests and cannot recall recordings already sent.
+
+A missing provider returns 404. Local providers and changed destinations return 409. Missing, extra or mistyped fields and malformed targets return 422. A read or write failure returns 500. Do not upload the recording if saving fails.
+
 ## System prompt
 
 **`GET /native/settings/chat-prompt`** returns the interactive chat instructions as `text`, the content `revision`, and the `source`. The source is `builtin` for the bundled prompt or `instance` for a local override.

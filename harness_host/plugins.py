@@ -12,7 +12,7 @@ from uuid import uuid4
 from zipfile import ZipFile
 import json
 
-from .sdk import CAPABILITIES, HOST_API_VERSION, Registrar, identifier, resource_path
+from .sdk import CAPABILITIES, HOST_API_VERSION, Registrar, _PLACEMENT_SCOPES, identifier, resource_path
 from .plugin_workers import PythonWorker, WorkerSpec, parse_worker, validate_workers
 
 
@@ -93,6 +93,39 @@ class ActivationError(ValueError):
     @property
     def public_reason(self):
         return str(self)
+
+
+def _validate_registration_capabilities(manifest: Manifest, registry: Registrar):
+    """按固定顺序检查激活结束时仍生效的注册项，报告首个不满足的要求。"""
+    available = set(manifest.requires)
+    if not manifest.frontend:
+        available.difference_update({"image_library", "page_data"})
+    if manifest.id == "host":
+        available.discard("fact_source")
+
+    tool_definitions = any(tool.title or tool.requires_tools or tool.definition_mode != "factory"
+                           for tool in registry.tools.values())
+    interactive = (any(tool.interactive for tool in registry.tools.values())
+                   or any(enabled for _, _, enabled in registry.transforms.values()))
+    material_sources = any(spec.source for spec in registry.contexts.values())
+
+    requirements = (
+        (registry.session_jobs, "session_job", "后台任务须声明 session_job"),
+        (registry.image_libraries, "image_library", "登记图片素材库需要 image_library 和前端页面"),
+        (registry.quote_actions, "message_quote", "引用动作须声明 message_quote 能力"),
+        (registry.log_tags or registry.log_events, "event", "登记日志类型或标签须声明 event 能力"),
+        (registry.model_uses, "model_use", "登记模型用途须声明 model_use 能力"),
+        (registry.turn_policies, "turn_policy", "登记编排策略须声明 turn_policy 能力"),
+        (registry.facts, "fact_source", "事实来源须声明 fact_source 并使用插件自身的名称空间"),
+        (tool_definitions, "tool_definitions", "登记工具标题、声明式定义或依赖须声明 tool_definitions 能力"),
+        (interactive, "interactive_reply", "登记即时工具或逐泡转换须声明 interactive_reply 能力"),
+        (material_sources, "material_sources", "公开材料来源须声明 material_sources 能力"),
+        (registry.transcribers, "transcription", "登记语音转写须声明 transcription 能力"),
+        (registry.page_readers, "page_data", "只读页面数据须声明 page_data 并提供前端"),
+    )
+    for registered, capability, reason in requirements:
+        if registered and capability not in available:
+            raise ActivationError(reason)
 
 
 class Plugins:
@@ -244,34 +277,7 @@ class Plugins:
                 spec.loader.exec_module(module)
                 module.activate(registry)
                 self._validate_extensions(registry)
-                if registry.session_jobs and "session_job" not in manifest.requires:
-                    raise ActivationError("后台任务须声明 session_job")
-                if registry.image_libraries and ("image_library" not in manifest.requires or not manifest.frontend):
-                    raise ActivationError("登记图片素材库需要 image_library 和前端页面")
-                if registry.quote_actions and "message_quote" not in manifest.requires:
-                    raise ActivationError("引用动作须声明 message_quote 能力")
-                if (registry.log_tags or registry.log_events) and "event" not in manifest.requires:
-                    raise ActivationError("登记日志类型或标签须声明 event 能力")
-                if registry.model_uses and "model_use" not in manifest.requires:
-                    raise ActivationError("登记模型用途须声明 model_use 能力")
-                if registry.turn_policies and "turn_policy" not in manifest.requires:
-                    raise ActivationError("登记编排策略须声明 turn_policy 能力")
-                if registry.facts and ("fact_source" not in manifest.requires or manifest.id == "host"):
-                    raise ActivationError("事实来源须声明 fact_source 并使用插件自身的名称空间")
-                if ("tool_definitions" not in manifest.requires and
-                        any(tool.title or tool.requires_tools or tool.definition_mode != "factory"
-                            for tool in registry.tools.values())):
-                    raise ActivationError("登记工具标题、声明式定义或依赖须声明 tool_definitions 能力")
-                if ("interactive_reply" not in manifest.requires
-                        and (any(spec.interactive for spec in registry.tools.values())
-                             or any(interactive for _, _, interactive in registry.transforms.values()))):
-                    raise ActivationError("登记即时工具或逐泡转换须声明 interactive_reply 能力")
-                if any(spec.source for spec in registry.contexts.values()) and "material_sources" not in manifest.requires:
-                    raise ActivationError("公开材料来源须声明 material_sources 能力")
-                if registry.transcribers and "transcription" not in manifest.requires:
-                    raise ActivationError("登记语音转写须声明 transcription 能力")
-                if registry.page_readers and ("page_data" not in manifest.requires or not manifest.frontend):
-                    raise ActivationError("只读页面数据须声明 page_data 并提供前端")
+                _validate_registration_capabilities(manifest, registry)
             except BaseException:
                 # 激活可能已打开资源，按生命周期回收后再尝试旧版。
                 self._dispose(ActivePlugin(manifest, root, registry, slot, module_name))
@@ -288,8 +294,7 @@ class Plugins:
             raise ActivationError("工具视图须引用本插件已登记的工具")
         for placement in registry.placements.values():
             spec = registry.commands.get(placement.command)
-            context = {"composer.actions": "session", "session.panel": "session",
-                       "message.actions": "message", "settings.entries": "global"}[placement.position]
+            context = _PLACEMENT_SCOPES[placement.position]
             if spec is None or spec.scope not in {"global", context}:
                 raise ActivationError("界面位置须引用范围匹配的本插件命令")
             if spec.validator is not None and not spec.validator.is_valid(placement.arguments):
@@ -423,7 +428,7 @@ class Plugins:
                 return {"owner": owner, "title": title}
         return None
 
-    def extensions(self):
+    def extensions(self, transcription_grants):
         pages, actions, tools, models, roles = [], [], [], [], []
         commands, placements, transcribers = [], [], []
         for name, plugin in self.active.items():
@@ -436,8 +441,13 @@ class Plugins:
             roles.extend({"id": f"{name}.{entry}", "title": role.title}
                          for entry, role in plugin.registry.roles.items())
             tools.extend(f"{name}__{entry}" for entry in plugin.registry.tools)
-            transcribers.extend({"id": f"{name}.{entry}", "title": spec.title}
-                                for entry, spec in plugin.registry.transcribers.items())
+            for entry, spec in plugin.registry.transcribers.items():
+                provider = f"{name}.{entry}"
+                item = {"id": provider, "title": spec.title}
+                if spec.upload_target:
+                    item.update(upload_target=spec.upload_target,
+                                upload_allowed=transcription_grants.get(provider) == spec.upload_target)
+                transcribers.append(item)
             models.extend(f"{name}.{entry}" for entry in plugin.registry.models)
             commands.extend({"id": f"{name}.{entry}", "owner": name, "scope": spec.scope}
                             for entry, spec in plugin.registry.commands.items())

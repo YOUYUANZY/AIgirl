@@ -1,9 +1,38 @@
 "use strict";
 
-const historyNames = {
-  fill:"补写历史", rebuild:"重新整理", reset:"重置记忆", restore:"恢复上版",
-  continue:"继续整理", finish:"结束整理"
+const historyActions = {
+  fill: {
+    title:"补写历史", group:"range", costs:true,
+    mode:"保留现有文稿，只补写尚未整理的聊天，包含启用前和关闭期间的消息。",
+    effect:"只补写未处理的原话。整理时可以读取并更新当前文库。"
+  },
+  rebuild: {
+    title:"重新整理", group:"range", costs:true, replace:true,
+    mode:"用已保存的 Prompt 从空文库开始。所选范围外的旧记忆仅保留在上版。",
+    effect:"将从空文库重建所选范围的记忆，当前文库和进度会转为上版。"
+  },
+  reset: {
+    title:"重置记忆", group:"library", costs:false, replace:true, success:"记忆已重置",
+    effect:"当前记忆和整理进度将保存为上版。新文库从现在开始记录。"
+  },
+  restore: {
+    title:"恢复上版", group:"library", costs:false, success:"已恢复上版",
+    effect:"将恢复上版的文稿与进度，当前版会成为可恢复的上版。"
+  },
+  continue: {
+    title:"继续整理", group:"control", costs:true,
+    effect:"从第一项未完成的任务继续。已提交的文稿与进度保留。"
+  },
+  finish: {
+    title:"结束整理", group:"control", costs:false, success:"已结束，保留已提交的文稿",
+    effect:"保留已提交的文稿与进度，放弃剩余任务。之后补写会跳过已处理的原话。想稍后继续，请保持暂停。"
+  }
 };
+
+function historyAction(action) {
+  if (!Object.hasOwn(historyActions, action)) throw new Error("历史整理操作无效，请重新打开。");
+  return historyActions[action];
+}
 
 function historyDates(job) {
   const start = job.start || job.first_day, end = job.end_day || job.last_day;
@@ -48,7 +77,7 @@ class MemoryHistory {
     if (!job) return;
     const stopping = job.paused && data.running && !data.interrupted;
     const title = stopping ? "正在暂停" : job.paused ? "已暂停" : "进行中";
-    text("replayTitle", historyNames[job.action] + " · " + title + "　" + job.done + " / " + job.total + " 项");
+    text("replayTitle", historyAction(job.action).title + " · " + title + "　" + job.done + " / " + job.total + " 项");
     $("replayProgress").max = job.total;
     $("replayProgress").value = job.done;
     visible("replayPause", !job.paused);
@@ -72,11 +101,12 @@ class MemoryHistory {
     this.action = action;
     this.library = action === "library";
     this.plan = null;
-    const control = action === "continue" || action === "finish";
+    const spec = this.library ? null : historyAction(action);
+    const control = spec?.group === "control";
     if (control && (!data.replay || view.replay?.id !== data.replay.id)) {
       return load("任务已变化，请核对整理记录。", doc?.path);
     }
-    text("historyTitle", (this.library ? "文库管理" : control ? historyNames[action] : "历史整理") + " · " + companion);
+    text("historyTitle", (this.library ? "文库管理" : control ? spec.title : "历史整理") + " · " + companion);
     text("historyError", "");
     if (control) {
       if (action === "continue") await this.preview(action, current);
@@ -115,8 +145,7 @@ class MemoryHistory {
     const rebuild = action === "rebuild";
     $("fill").setAttribute("aria-pressed", !rebuild);
     $("rebuild").setAttribute("aria-pressed", rebuild);
-    text("historyMode", rebuild ? "用已保存的 Prompt 从空文库开始。所选范围外的旧记忆仅保留在上版。" :
-      "保留现有文稿，只补写尚未整理的聊天，包含启用前和关闭期间的消息。");
+    text("historyMode", historyAction(action).mode);
     const repeat = rebuild && !!this.data.last_replay;
     $("repeatRange").hidden = $("repeatRange").disabled = !repeat;
     if (!repeat && $("historyRange").value === "repeat") $("historyRange").value = "all";
@@ -142,7 +171,7 @@ class MemoryHistory {
 
   async preview(action, current) {
     const args = {action};
-    if (action === "fill" || action === "rebuild") {
+    if (historyAction(action).group === "range") {
       const range = $("historyRange").value;
       if (range === "dates") {
         args.start = $("historyStart").value;
@@ -158,7 +187,9 @@ class MemoryHistory {
     $("historyOptions").inert = $("libraryActions").inert = true;
     try {
       const {result} = await command("plan", args);
-      if (current()) this.summary(result);
+      if (!current()) return;
+      if (result.action !== action) throw new Error("整理计划已变化，请重新预览。");
+      this.summary(result);
     } finally {
       $("historyOptions").inert = $("libraryActions").inert = false;
       if (!this.plan) text("historyHint", "");
@@ -166,10 +197,9 @@ class MemoryHistory {
   }
 
   summary(plan) {
-    this.plan = plan;
     const {action, backup, model, levels} = plan;
-    const costs = ["fill", "rebuild", "continue"].includes(action);
-    const replace = action === "rebuild" || action === "reset";
+    const {title, group, costs, replace, effect} = historyAction(action);
+    this.plan = plan;
     const resume = action === "continue", empty = costs && plan.total === plan.done;
     visible("historyOptions", false);
     visible("libraryActions", false);
@@ -177,20 +207,12 @@ class MemoryHistory {
     visible("historyStats", costs);
     visible("historyCost", costs && !empty);
     visible("historyPreview", false);
-    visible("historyBack", !resume && action !== "finish");
+    visible("historyBack", group !== "control");
     visible("historyConfirm", !empty);
     text("historyBack", this.library ? "返回" : "返回修改");
-    text("historyConfirm", resume ? "确认继续" : "确认" + historyNames[action]);
+    text("historyConfirm", resume ? "确认继续" : "确认" + title);
     text("historyHint", costs && !empty ? "按实际用量计费" : "本次操作不调用模型");
-    const effects = {
-      reset:"当前记忆和整理进度将保存为上版。新文库从现在开始记录。",
-      restore:"将恢复上版的文稿与进度，当前版会成为可恢复的上版。",
-      fill:"只补写未处理的原话。整理时可以读取并更新当前文库。",
-      rebuild:"将从空文库重建所选范围的记忆，当前文库和进度会转为上版。",
-      continue:"从第一项未完成的任务继续。已提交的文稿与进度保留。",
-      finish:"保留已提交的文稿与进度，放弃剩余任务。之后补写会跳过已处理的原话。想稍后继续，请保持暂停。"
-    };
-    let summary = historyNames[action] + " · " + companion;
+    let summary = title + " · " + companion;
     if (costs) {
       text("messageCount", plan.messages.toLocaleString("zh-CN"));
       text("batchCount", plan.batches);
@@ -205,7 +227,7 @@ class MemoryHistory {
         "服务商请求数和费用未知，暂停后已发出的请求仍可能计费。");
     }
     text("historySummary", summary);
-    text("historyEffect", empty ? "" : effects[action] +
+    text("historyEffect", empty ? "" : effect +
       (this.library || replace ? "聊天、Prompt、设置和已用额度保留。" : ""));
     const warnings = [];
     if (!empty && replace && backup) warnings.push("将覆盖 " + backup.at.slice(0,16).replace("T"," ") + " 保存的上版，覆盖后无法找回该版。");
@@ -216,17 +238,16 @@ class MemoryHistory {
 
   async submit(current) {
     const {action, confirmation} = this.plan;
-    const control = action === "continue" || action === "finish";
+    const {group, success} = historyAction(action);
     this.committing = true;
     this.panel.inert = true;
     try {
-      const {result} = control ?
+      const {result} = group === "control" ?
         await command("control", {...this.control(action, this.data), confirmation}) :
         await command("start", {confirmation});
       if (!current()) return;
       this.panel.close();
-      const message = result.status === "queued" ? "历史整理已提交" :
-        action === "restore" ? "已恢复上版" : action === "reset" ? "记忆已重置" : "已结束，保留已提交的文稿";
+      const message = result.status === "queued" ? "历史整理已提交" : success;
       await load(message + (result.warning ? " · " + result.warning : ""), resident);
     } finally {
       this.panel.inert = false;

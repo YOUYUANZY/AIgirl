@@ -242,6 +242,16 @@ dialog::backdrop { background: var(--ui-scrim); }
 .media-tools .icon-only, .composer .expand-trigger { color: var(--ui-muted); }
 #recording-controls button:not(.icon-only), #transcriber { font-size: 13px; padding: 5px 8px; }
 #transcriber { max-width: min(16vw, 128px); }
+#recording-destination {
+  display: flex; gap: 4px 12px; align-items: center; flex-wrap: wrap;
+  margin: 4px 10px; color: var(--ui-muted); font-size: 13px; overflow-wrap: anywhere;
+}
+#ask-each-recording { font-size: inherit; color: var(--ui-accent); padding: 2px 8px; }
+#transcription-confirm { padding: 22px; width: min(395px, 94vw); overflow-wrap: anywhere; }
+#transcription-confirm p { margin-top: 12px; }
+#upload-service { color: var(--ui-accent); font-weight: 600; }
+#transcription-confirm footer { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+#allow-once { background: var(--ui-fill); color: var(--ui-on-fill); }
 #image-pickers { display: flex; }
 #image-pickers:empty { display: none; }
 .compose-line:has(#record:not(.icon-only)) { flex-wrap: wrap; }

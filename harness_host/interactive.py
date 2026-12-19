@@ -17,7 +17,7 @@ from harness.executor import StepDecision, TurnBoundaries
 from .errors import HostError
 from .context_window import AmbiguousQuote, QuoteTarget
 from . import image_inputs
-from .models import DEEPSEEK_HISTORY_PREFIX
+from .models import PUBLIC_HISTORY_PREFIX
 from .prompt_files import DELIVERY
 from .visual_inputs import READ_IMAGE
 from .reply_store import ReplyStore
@@ -25,7 +25,7 @@ from .sdk import Context, ImageCandidate, MEDIA_TYPES
 from .store import encode
 from .tool_calls import terminating_receipt
 from .turn_policy import effective_generation, reply_delivery, resolve_policy
-from .turns import MAIN_STEP_RESERVE, prepare_turn, uses_deepseek_history
+from .turns import MAIN_STEP_RESERVE, prepare_turn, uses_public_history
 
 
 SEND_TEXT_FORMAT = '发一条用 {"text":"到家了。"}。想分开发几条，调用一次 send_text，例如 {"messages":["到家了。","你呢？"]}。'
@@ -397,7 +397,7 @@ class InteractiveReplies:
                             input_message=input_message, delivery="interactive", input_quote=input_quote, raw_input=raw_input)
 
     def history_projection(self, session, upper, config):
-        quote = uses_deepseek_history(config.model, config.generation)
+        quote = uses_public_history(config.model, config.generation)
         projected = {}
         for message_id, (call, name, raw, receipt) in self.store.history_sends(session, upper).items():
             tool = SEND_TOOLS.get(name)
@@ -417,7 +417,7 @@ class InteractiveReplies:
                 history = {"role": "assistant", "content": receipt["content"],
                            "delivery": {"tool": name, "finish": args["finish"]}}
                 projected[message_id] = [HumanMessage(id=message_id,
-                    content=DEEPSEEK_HISTORY_PREFIX + encode(history))]
+                    content=PUBLIC_HISTORY_PREFIX + encode(history))]
                 continue
             if name == "send_text":
                 args["text"] = receipt["content"]

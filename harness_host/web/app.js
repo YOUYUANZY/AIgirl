@@ -1,6 +1,7 @@
 import { attachActions, closePanels, openPanel, setupPages } from "./chat-panels.js";
 import { setupAvatars } from "./avatars.js";
 import { setupAppearance } from "./appearance.js";
+import { queryParams, runtimeRequests } from "./plugin-reads.js";
 import { setupRecording } from "./recording.js";
 import { setupSettings } from "./settings.js";
 
@@ -250,9 +251,16 @@ const recording = setupRecording({
   session: () => state.session,
   providers: () => state.extensions?.transcribers ?? noTranscribers,
   maxBytes: () => state.extensions.recording_max_bytes,
-  submit: (session, provider, body) => api(sessionPath(session) + "/transcriptions/" + encodeURIComponent(provider), {
-    method: "POST", body, source: "desktop.transcription",
+  setPermission: (provider, allowed) => api("/settings/transcriptions/" + encodeURIComponent(provider.id), {
+    method: "PUT", body: { upload_target: provider.upload_target, allowed }, source: "desktop.transcription_permission",
   }),
+  submit: (session, provider, body, once) => {
+    const query = new URLSearchParams();
+    if (provider.upload_target) query.set("upload_target", provider.upload_target);
+    if (once) query.set("confirm_upload", "true");
+    const path = sessionPath(session) + "/transcriptions/" + encodeURIComponent(provider.id);
+    return api(query.size ? path + "?" + query : path, { method: "POST", body, source: "desktop.transcription" });
+  },
   accept: (session, { text, operation_id: operation }) => {
     if (!state.sessions.some(item => item.id === session)) return;
     const previous = state.drafts.get(session) ?? "";
@@ -1197,158 +1205,110 @@ async function postPageContext(active) {
   }
 }
 
-function queryParams(request, fields) {
-  const query = new URLSearchParams();
-  for (const key of fields) {
-    if (request[key] != null) query.set(key, request[key]);
-  }
-  return query;
+function pageStateRequest(active, request) {
+  if (!active.requires.includes("page_state")) throw new Error("插件未声明临时页面状态能力");
+  if (request.action === "get") return pageStates.get(active.id) ?? null;
+  if (request.action !== "set" || request.state === undefined) throw new Error("临时页面状态操作无效");
+  if (request.state === null) pageStates.delete(active.id);
+  else pageStates.set(active.id, request.state);
+  return null;
 }
 
-async function readPluginRuntime(active, request, session) {
-  const global = active.requires.includes("operation_read");
-  const logPaths = {"harness:logs": "/logs", "harness:log": "/logs/", "harness:log-tags": "/logs/tags"};
-  if (Object.hasOwn(logPaths, request.type)) {
-    const query = queryParams(request, ["operation_id", "session_id"]);
-    if (!global) {
-      if (!session) throw new Error("请先选择伴侣");
-      if (request.session_id != null && request.session_id !== session) throw new Error("查询超出当前伴侣范围");
-      query.set("session_id", session);
-    }
-    let path = logPaths[request.type];
-    if (request.type === "harness:logs") {
-      for (const [key, value] of queryParams(request, ["kind", "event_type", "emitter", "owner", "level",
-        "min_level", "at_from", "at_to", "after_ordinal", "limit"])) query.set(key === "event_type" ? "type" : key, value);
-      if (request.tag != null && !Array.isArray(request.tag)) throw new Error("标签筛选须使用数组");
-      for (const tag of request.tag ?? []) query.append("tag", tag);
-    } else if (request.type === "harness:log") {
-      if (!Number.isSafeInteger(request.ordinal) || request.ordinal < 1) throw new Error("日志序号格式无效");
-      path += request.ordinal;
-    }
-    return api(path + "?" + query);
-  }
-  const scoped = request.type === "harness:events" || request.type === "harness:tool-calls";
-  if (!global && !scoped) throw new Error("插件未声明操作记录读取能力");
-  if (scoped) {
-    const events = request.type === "harness:events";
-    const query = queryParams(request, ["operation_id", "session_id", "limit", events ? "after_ordinal" : "before"]);
-    if (!events && request.view === "stored") query.set("view", "stored");
-    if (!global || (!query.has("operation_id") && !query.has("session_id") && !events)) {
-      if (!session) throw new Error("请先选择伴侣");
-      query.set("session_id", session);
-    }
-    return api((events ? "/events?" : "/tool-calls?") + query);
-  }
-  const filters = ["session_id", "started_from", "started_to", "before", "limit"];
-  if (request.type === "harness:operations") {
-    return api("/operations?" + queryParams(request, [...filters, "status", "view"]), { withCursor: true });
-  }
-  if (request.type === "harness:usage") {
-    return api("/usage?" + queryParams(request, [...filters, "model", "owner", "include_summary"]));
-  }
-  if (typeof request.operation_id !== "string" || !/^[a-fA-F0-9-]{32,36}$/.test(request.operation_id)) {
-    throw new Error("操作编号格式无效");
-  }
-  const path = "/operations/" + request.operation_id;
-  if (request.type === "harness:call") {
-    return api(path + "/call?" + queryParams(request, ["owner", "call_id"]));
-  }
-  return api(path + (request.view === "summary" ? "?view=summary" : ""));
+function pageDataRequest(active, request, session) {
+  if (!active.requires.includes("page_data")) throw new Error("插件未声明只读页面数据能力");
+  const query = queryParams({session_id: session, resource: request.resource}, ["session_id", "resource"]);
+  return api("/plugins/" + active.id + "/page-data?" + query);
 }
 
-async function pageRequest(active, request, responseType) {
-  const session = state.session;
-  let result;
+async function downloadRequest(active, request) {
+  let file;
   try {
-    if (request.type === "harness:model-config") {
-      result = { data: await modelConfigRequest(active, request) };
-    } else if (request.type === "harness:tool-config") {
-      result = { data: await toolConfigRequest(active, request, session) };
-    } else if (request.type === "harness:turn-policy") {
-      result = { data: await turnPolicyRequest(active, request, session) };
-    } else if (request.type === "harness:page-state") {
-      if (!active.requires.includes("page_state")) throw new Error("插件未声明临时页面状态能力");
-      if (request.action === "get") {
-        result = {data: pageStates.get(active.id) ?? null};
-      } else if (request.action === "set" && request.state !== undefined) {
-        if (request.state === null) pageStates.delete(active.id);
-        else pageStates.set(active.id, request.state);
-        result = {data: null};
-      } else throw new Error("临时页面状态操作无效");
-    } else if (request.type === "harness:page-data") {
-      if (!active.requires.includes("page_data")) throw new Error("插件未声明只读页面数据能力");
-      result = { data: await api("/plugins/" + active.id + "/page-data?" + queryParams({session_id: session, resource: request.resource}, ["session_id", "resource"])) };
-    } else if (request.type === "harness:download-json") {
-      const file = await downloadPluginFile(active, request);
-      if (state.frame !== active && file.status === "completed") {
-        feedback(file.path ? "文件已保存到 " + file.path : "文件已保存 · " + file.filename);
-      } else if (state.frame !== active && file.status === "unconfirmed") {
-        feedback("未能确认文件是否已保存 · " + file.filename + "。请查看下载目录。", true);
-      }
-      result = { data: file };
-    } else if (request.type === "harness:command") {
-      if (!active.requires.includes("command")) throw new Error("插件未声明命令能力");
-      if (typeof request.command !== "string" || !/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(request.command)) {
-        throw new Error("命令 ID 无效");
-      }
-      if (request.session_id != null && request.session_id !== session) throw new Error("当前会话已切换");
-      if (active.imageMode && request.message_id != null && request.message_id !== active.imageMessage) throw new Error("请选择当前图片消息");
-      result = { data: await invokeCommand(active.id + "." + request.command, request.arguments, session,
-        request.message_id ?? active.imageMessage ?? state.selectedMessage) };
-    } else if (request.type === "harness:image-import" || request.type === "harness:image-choose") {
-      if (!state.extensions.image_libraries?.includes(active.id) || (request.session_id ?? null) !== session) {
-        throw new Error("图片提供方或会话已切换");
-      }
-      if (request.type === "harness:image-import") {
-        if (!(request.file instanceof Blob) || !request.filename) throw new Error("请选择本地图片");
-        const params = queryParams({filename: request.filename, session_id: session}, ["filename", "session_id"]);
-        result = {data: (await api("/plugins/" + active.id + "/images?" + params, {
-          method: "POST", body: request.file, source: "native_desktop.image_import"})).result};
-      } else {
-        const valid = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(value);
-        if (!session || !active.imageMode || !valid(request.id) || (request.lore != null && !valid(request.lore))) throw new Error("请选择本会话的图片");
-        const ref = {owner: active.id, id: request.id, ...(request.lore ? {lore: request.lore} : {})};
-        state.draftImages.set(session, {ref, name: String(request.name || "图片")});
-        renderDraftImage();
-        byId("image-dialog").close();
-        result = {data: ref};
-      }
-    } else if (request.type === "harness:draft") {
-      if (!active.requires.includes("draft") || !session || request.session_id !== session) {
-        throw new Error("草稿请求缺少能力或当前会话");
-      }
-      if (request.action === "set" && typeof request.text === "string") setDraft(session, request.text);
-      else if (request.action !== "get") throw new Error("草稿操作无效");
-      result = { data: { session_id: session, text: byId("message").value } };
-    } else if (request.type === "harness:turn-preview") {
-      if (!active.requires.includes("turn_preview") || !session || request.session_id !== session) {
-        throw new Error("预览请求缺少能力或当前会话");
-      }
-      const fromDraft = !Object.hasOwn(request, "text");
-      if (fromDraft && (!active.requires.includes("draft") || Object.hasOwn(request, "reply_to_message_id"))) {
-        throw new Error("读取当前预览草稿需要草稿权限和当前草稿目标");
-      }
-      const text = fromDraft ? byId("message").value : request.text;
-      const quoteId = fromDraft ? state.draftQuotes.get(session)?.id : request.reply_to_message_id;
-      const assembly = request.assembly;
-      if ((assembly?.inspect || assembly?.inspect_binding) && !active.requires.includes("turn_facts")) throw new Error("页面未声明事实读取能力");
-      const override = assembly ? { ...assembly, policy: ownPolicy(active, assembly.policy) } : undefined;
-      result = { data: await api(sessionPath(session) + "/turn-preview", {
-        method: "POST", body: { text, ...(fromDraft ? draftAttachment(state.draftImages.get(session)) : {image: request.image}), reply_to_message_id: quoteId, role: request.role_id ?? byId("role").value,
-          assembly: override, delivery: request.delivery ?? await pluginDelivery(session) },
-      }) };
-    } else {
-      result = { data: await readPluginRuntime(active, request, session) };
-    }
+    file = await downloadPluginFile(active, request);
   } catch (error) {
-    if (request.type === "harness:download-json" && state.frame !== active) feedback(error.message, true);
-    result = { error: error.message, code: error.code, operation_id: error.operationId };
+    if (state.frame !== active) feedback(error.message, true);
+    throw error;
   }
-  if (state.frame === active) {
-    active.iframe.contentWindow.postMessage({
-      type: responseType, request_id: request.request_id, ...result,
-    }, "*");
+  if (state.frame !== active && file.status === "completed") {
+    feedback(file.path ? "文件已保存到 " + file.path : "文件已保存 · " + file.filename);
+  } else if (state.frame !== active && file.status === "unconfirmed") {
+    feedback("未能确认文件是否已保存 · " + file.filename + "。请查看下载目录。", true);
   }
+  return file;
+}
+
+function commandRequest(active, request, session) {
+  if (!active.requires.includes("command")) throw new Error("插件未声明命令能力");
+  if (typeof request.command !== "string" || !/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(request.command)) {
+    throw new Error("命令 ID 无效");
+  }
+  if (request.session_id != null && request.session_id !== session) throw new Error("当前会话已切换");
+  if (active.imageMode && request.message_id != null && request.message_id !== active.imageMessage) {
+    throw new Error("请选择当前图片消息");
+  }
+  return invokeCommand(active.id + "." + request.command, request.arguments, session,
+    request.message_id ?? active.imageMessage ?? state.selectedMessage);
+}
+
+function checkImageRequest(active, request, session) {
+  if (!state.extensions.image_libraries?.includes(active.id) || (request.session_id ?? null) !== session) {
+    throw new Error("图片提供方或会话已切换");
+  }
+}
+
+async function importImageRequest(active, request, session) {
+  checkImageRequest(active, request, session);
+  if (!(request.file instanceof Blob) || !request.filename) throw new Error("请选择本地图片");
+  const params = queryParams({filename: request.filename, session_id: session}, ["filename", "session_id"]);
+  const response = await api("/plugins/" + active.id + "/images?" + params, {
+    method: "POST", body: request.file, source: "native_desktop.image_import",
+  });
+  return response.result;
+}
+
+function chooseImageRequest(active, request, session) {
+  checkImageRequest(active, request, session);
+  const valid = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(value);
+  if (!session || !active.imageMode || !valid(request.id) || (request.lore != null && !valid(request.lore))) {
+    throw new Error("请选择本会话的图片");
+  }
+  const ref = {owner: active.id, id: request.id, ...(request.lore ? {lore: request.lore} : {})};
+  state.draftImages.set(session, {ref, name: String(request.name || "图片")});
+  renderDraftImage();
+  byId("image-dialog").close();
+  return ref;
+}
+
+function draftRequest(active, request, session) {
+  if (!active.requires.includes("draft") || !session || request.session_id !== session) {
+    throw new Error("草稿请求缺少能力或当前会话");
+  }
+  if (request.action === "set" && typeof request.text === "string") setDraft(session, request.text);
+  else if (request.action !== "get") throw new Error("草稿操作无效");
+  return {session_id: session, text: byId("message").value};
+}
+
+async function turnPreviewRequest(active, request, session) {
+  if (!active.requires.includes("turn_preview") || !session || request.session_id !== session) {
+    throw new Error("预览请求缺少能力或当前会话");
+  }
+  const fromDraft = !Object.hasOwn(request, "text");
+  if (fromDraft && (!active.requires.includes("draft") || Object.hasOwn(request, "reply_to_message_id"))) {
+    throw new Error("读取当前预览草稿需要草稿权限和当前草稿目标");
+  }
+  const text = fromDraft ? byId("message").value : request.text;
+  const quoteId = fromDraft ? state.draftQuotes.get(session)?.id : request.reply_to_message_id;
+  const assembly = request.assembly;
+  if ((assembly?.inspect || assembly?.inspect_binding) && !active.requires.includes("turn_facts")) {
+    throw new Error("页面未声明事实读取能力");
+  }
+  const override = assembly ? {...assembly, policy: ownPolicy(active, assembly.policy)} : undefined;
+  return api(sessionPath(session) + "/turn-preview", {
+    method: "POST", body: {
+      text, ...(fromDraft ? draftAttachment(state.draftImages.get(session)) : {image: request.image}),
+      reply_to_message_id: quoteId, role: request.role_id ?? byId("role").value,
+      assembly: override, delivery: request.delivery ?? await pluginDelivery(session),
+    },
+  });
 }
 
 function ownPolicy(active, name) {
@@ -1474,7 +1434,8 @@ async function modelConfigRequest(active, request) {
     const fee = plan.estimated_cost_usd === null ? "未知，可能产生服务商费用" : "$" + plan.estimated_cost_usd;
     const purpose = plan.fake ? "测试本地假模型" : "测试已登记模型的推理";
     const reasoning = plan.reasoning ? `\n${reasoningText(plan.reasoning)}` : "";
-    const message = `${purpose}\n模型 ${plan.model}${reasoning}\n${plan.base_url}\n输入「${plan.text}」\n最多 ${plan.max_calls} 次调用，输出上限 ${plan.max_output_tokens} Token\n预计费用 ${fee}`;
+    const outputNote = /^qwen/i.test(plan.model) ? "\n部分千问型号仅限制可见回答，思考 Token 可能另计。" : "";
+    const message = `${purpose}\n模型 ${plan.model}${reasoning}\n${plan.base_url}\n输入「${plan.text}」\n最多 ${plan.max_calls} 次调用，输出上限 ${plan.max_output_tokens} Token${outputNote}\n预计费用 ${fee}`;
     if (!window.confirm(message)) return { cancelled: true };
     return api("/model-config/test", { method: "POST", source, operationId,
       body: { model_id: plan.model_id, revision: plan.revision, confirmed: true } });
@@ -1482,28 +1443,35 @@ async function modelConfigRequest(active, request) {
   throw new Error("未知的模型配置操作");
 }
 
-const pageResponses = {
-  "harness:image-import": "harness:image-import-result",
-  "harness:image-choose": "harness:image-choose-result",
-  "harness:operations": "harness:operation-result",
-  "harness:operation": "harness:operation-result",
-  "harness:usage": "harness:usage-result",
-  "harness:call": "harness:call-result",
-  "harness:tool-calls": "harness:tool-calls-result",
-  "harness:events": "harness:events-result",
-  "harness:logs": "harness:logs-result",
-  "harness:log": "harness:log-result",
-  "harness:log-tags": "harness:log-tags-result",
-  "harness:command": "harness:command-result",
-  "harness:draft": "harness:draft-result",
-  "harness:turn-preview": "harness:turn-preview-result",
-  "harness:model-config": "harness:model-config-result",
-  "harness:tool-config": "harness:tool-config-result",
-  "harness:turn-policy": "harness:turn-policy-result",
-  "harness:page-state": "harness:page-state-result",
-  "harness:page-data": "harness:page-data-result",
-  "harness:download-json": "harness:download-json-result",
+const pageRequests = {
+  ...runtimeRequests(api),
+  "harness:command": {handle: commandRequest},
+  "harness:draft": {handle: draftRequest},
+  "harness:image-import": {handle: importImageRequest},
+  "harness:image-choose": {handle: chooseImageRequest},
+  "harness:turn-preview": {handle: turnPreviewRequest},
+  "harness:model-config": {handle: modelConfigRequest},
+  "harness:tool-config": {handle: toolConfigRequest},
+  "harness:turn-policy": {handle: turnPolicyRequest},
+  "harness:page-state": {handle: pageStateRequest},
+  "harness:page-data": {handle: pageDataRequest},
+  "harness:download-json": {handle: downloadRequest},
 };
+
+async function pageRequest(active, request) {
+  const route = pageRequests[request.type];
+  let result;
+  try {
+    result = {data: await route.handle(active, request, state.session)};
+  } catch (error) {
+    result = {error: error.message, code: error.code, operation_id: error.operationId};
+  }
+  if (state.frame === active) {
+    active.iframe.contentWindow.postMessage({
+      type: route.response ?? request.type + "-result", request_id: request.request_id, ...result,
+    }, "*");
+  }
+}
 
 window.addEventListener("message", (event) => {
   const active = state.frame;
@@ -1513,8 +1481,9 @@ window.addEventListener("message", (event) => {
     active.ready = true;
     state.frontErrors.delete(active.id);
     runWithErrorFeedback(() => postPageContext(active));
-  } else if (active.ready && typeof request?.request_id === "string" && Object.hasOwn(pageResponses, request.type)) {
-    void pageRequest(active, request, pageResponses[request.type]);
+  } else if (active.ready && typeof request?.request_id === "string" &&
+             typeof request.type === "string" && Object.hasOwn(pageRequests, request.type)) {
+    void pageRequest(active, request);
   } else if (request?.type === "harness:locate" && active.ready && typeof request.message_id === "string") {
     runWithErrorFeedback(async () => {
       const current = state.session;

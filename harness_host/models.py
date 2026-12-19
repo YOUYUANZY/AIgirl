@@ -13,16 +13,19 @@ from openai import DefaultHttpxClient
 from pydantic import Field, PrivateAttr, SecretStr
 
 from .errors import HostError
+from .native_models import NativeChatModel
+from .providers import NATIVE_ADAPTERS, legacy_output_limit, protocol_rules
 from .visual_inputs import attach_candidate_images, guard_visual_redirect
 from .model_requests import diagnostic_http_url, record_model_request
 from .reasoning import Protocol, reasoning_protocol, request_reasoning
 
 
-DEEPSEEK_HISTORY_PREFIX = "此前公开聊天中伴侣发送的消息如下。\n"
+PUBLIC_HISTORY_PREFIX = "此前公开聊天中伴侣发送的消息如下。\n"
+DEEPSEEK_HISTORY_PREFIX = PUBLIC_HISTORY_PREFIX
 
 
-def deepseek_public_history(content, **metadata):
-    return DEEPSEEK_HISTORY_PREFIX + json.dumps({"role": "assistant", "content": content, **metadata},
+def public_history(content, **metadata):
+    return PUBLIC_HISTORY_PREFIX + json.dumps({"role": "assistant", "content": content, **metadata},
                                                 ensure_ascii=False, separators=(",", ":"))
 
 
@@ -72,6 +75,8 @@ class LocalFakeModel(BaseChatModel):
 
 
 def describe_model(model):
+    if isinstance(model, NativeChatModel):
+        return model.model_name, diagnostic_http_url(model.base_url)
     if isinstance(model, ChatOpenAI):
         address = getattr(model.root_client, "base_url", None)
         return model.model_name, diagnostic_http_url(str(address)) if address is not None else None
@@ -112,6 +117,33 @@ def reported_model_cost(message: AIMessage, request_url: str | None):
     return cost
 
 
+def normalize_tool_batch(calls, finish, protocol):
+    # LangChain 会把 null、false 与空数组等非对象参数转换为空对象，须在转换前检查整批。
+    if not calls:
+        return finish != "tool_calls"
+    if not isinstance(calls, list) or finish != "tool_calls":
+        return False
+    seen = set()
+    for call in calls:
+        if not isinstance(call, dict) or call.get("type") != "function":
+            return False
+        identifier, fn = call.get("id"), call.get("function")
+        # 智谱国内文档示例是 JSON 字符串，Z.ai 目录同时定义了对象形式。
+        if protocol == "glm" and isinstance(fn, dict) and isinstance(fn.get("arguments"), dict):
+            fn["arguments"] = json.dumps(fn["arguments"], ensure_ascii=False)
+        if (not isinstance(identifier, str) or not identifier.strip() or identifier in seen
+                or not isinstance(fn, dict) or not isinstance(fn.get("name"), str) or not fn["name"].strip()
+                or not isinstance(fn.get("arguments"), str)):
+            return False
+        seen.add(identifier)
+        try:
+            if not isinstance(json.loads(fn["arguments"]), dict):
+                return False
+        except (ValueError, RecursionError):
+            return False
+    return True
+
+
 class ReasoningChatOpenAI(ChatOpenAI):
     """在 Chat Completions 请求间透传服务商的推理字段。"""
 
@@ -119,49 +151,100 @@ class ReasoningChatOpenAI(ChatOpenAI):
 
     def _get_request_payload(self, input_, *, stop=None, reasoning_settings=None, **kwargs):
         payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        if "max_completion_tokens" in payload and legacy_output_limit(self.replay_protocol, self.model_name):
+            payload["max_tokens"] = payload.pop("max_completion_tokens")
         self._replay_reasoning(payload, input_, reasoning_settings)
         attach_candidate_images(payload)
         return payload
 
     def _replay_reasoning(self, payload, input_, reasoning_settings):
+        replay = protocol_rules(self.replay_protocol).replay
         if reasoning_settings:
-            payload["extra_body"] = {**(payload.get("extra_body") or {}), **request_reasoning(reasoning_settings)}
-            if not reasoning_settings["enabled"]:
+            payload["extra_body"] = {**(payload.get("extra_body") or {}), **request_reasoning(reasoning_settings, self.model_name)}
+            if not reasoning_settings["enabled"] and replay != "signatures":
                 return payload
-        if self.replay_protocol not in {"deepseek", "openrouter"}:
-            return payload
-        direct = self.replay_protocol == "deepseek"
+        if replay == "none":
+            return
+        tool_names = {}
         for message, wire in zip(self._convert_input(input_).to_messages(), payload["messages"], strict=True):
+            if replay == "signatures" and isinstance(message, ToolMessage):
+                if name := tool_names.get(message.tool_call_id):
+                    wire["name"] = name
             if not isinstance(message, AIMessage):
                 continue
             details = message.additional_kwargs
-            if direct and payload.get("tools"):
+            if replay == "signatures":
+                for tool in wire.get("tool_calls", []):
+                    tool_names[tool["id"]] = tool["function"]["name"]
+                    if signature := details.get("gemini_signatures", {}).get(tool["id"]):
+                        tool["extra_content"] = {"google": {"thought_signature": signature}}
+            elif replay in ("content", "required_content") and payload.get("tools"):
                 if "reasoning_content" in details:
                     wire["reasoning_content"] = details["reasoning_content"]
                 elif wire.get("tool_calls"):
-                    if reasoning_settings:
+                    if reasoning_settings and replay == "required_content":
                         raise HostError("reasoning_replay_missing", "模型未返回延续工具调用所需的思考字段", 502)
-                else:
+                elif replay == "required_content":
                     # 旧气泡作为公开历史提供，工具链中的 assistant 消息则按原协议续传。
                     wire.clear()
-                    wire.update(role="user", content=deepseek_public_history(message.content))
-            elif not direct:
+                    wire.update(role="user", content=public_history(message.content))
+            elif replay == "details":
                 if details.get("reasoning_details"):
                     wire["reasoning_details"] = details["reasoning_details"]
                 elif "reasoning" in details:
                     wire["reasoning"] = details["reasoning"]
         return payload
 
+    def _generate(self, *args, **kwargs):
+        try:
+            return super()._generate(*args, **kwargs)
+        except json.JSONDecodeError as error:
+            raise HostError("model_response_invalid", "模型服务返回了无效响应", 502) from error
+
     def _create_chat_result(self, response, generation_info=None):
-        result = super()._create_chat_result(response, generation_info)
-        choices = response["choices"] if isinstance(response, dict) else [item.model_dump() for item in response.choices]
-        for generation, item in zip(result.generations, choices, strict=True):
-            message = generation.message
-            if isinstance(message, AIMessage):
-                extra = item["message"]
-                for key, kind in (("reasoning_content", str), ("reasoning_details", list), ("reasoning", str)):
-                    if isinstance(extra.get(key), kind):
-                        message.additional_kwargs[key] = extra[key]
+        data = None
+        try:
+            data = response if isinstance(response, dict) else response.model_dump(warnings=False)
+            choices = data["choices"]
+            if not isinstance(choices, list) or len(choices) != 1 or data.get("error"):
+                raise ValueError
+            item = choices[0]
+            reason = item.get("finish_reason")
+            if self.replay_protocol == "glm":
+                reason = {"sensitive": "content_filter", "model_context_window_exceeded": "length"}.get(reason, reason)
+            extra = item.get("message") or {}
+            if extra.get("refusal"):
+                reason = "content_filter"
+            if reason in ("length", "content_filter", "safety", "refusal", "network_error"):
+                # 拒绝与截断可能附带半条工具参数。只让结束原因和计量进入宿主。
+                data = {**data, "choices": [{"finish_reason": reason, "message": {"role": "assistant", "content": ""}}]}
+                return super()._create_chat_result(data, generation_info)
+            if (reason is None and self.replay_protocol != "compatible"
+                    or extra["role"] != "assistant" or extra.get("function_call")
+                    or not normalize_tool_batch(extra.get("tool_calls"), reason, self.replay_protocol)):
+                raise ValueError
+            result = super()._create_chat_result(data, generation_info)
+        except (KeyError, ValueError, TypeError, AttributeError, IndexError, RecursionError) as error:
+            # 保留已知计量，畸形响应里的工具、正文和厂商错误信息都不能进入执行器。
+            usage = data.get("usage") if isinstance(data, dict) else None
+            if isinstance(usage, dict):
+                message = AIMessage(content="", response_metadata={"finish_reason": "invalid", "token_usage": usage})
+                return ChatResult(generations=[ChatGeneration(message=message)])
+            raise HostError("model_response_invalid", "模型服务返回了无效响应", 502) from error
+        message = result.generations[0].message
+        if isinstance(message, AIMessage):
+            if protocol_rules(self.replay_protocol).replay == "signatures":
+                signatures = {}
+                for tool in extra.get("tool_calls") or []:
+                    ext = tool.get("extra_content")
+                    google = ext.get("google") if isinstance(ext, dict) else None
+                    if isinstance(google, dict) and isinstance(google.get("thought_signature"), str):
+                        signatures[tool["id"]] = google["thought_signature"]
+                if signatures:
+                    message.additional_kwargs["gemini_signatures"] = signatures
+            for key, kind in (("reasoning_content", str), ("reasoning_details", list), ("reasoning", str)):
+                if isinstance(extra.get(key), kind):
+                    message.additional_kwargs[key] = extra[key]
         return result
 
 
@@ -197,13 +280,17 @@ class CompatibleChatFactory:
         # 通过 SDK 支持的 HTTP 客户端记录发送地址，沿用显式代理选项。
         if self.http_client is None:
             proxy = os.environ.get("OPENAI_PROXY") or None
-            self.http_client = DefaultHttpxClient(proxy=proxy, follow_redirects=not (self.single_request or proxy),
+            self.http_client = DefaultHttpxClient(proxy=proxy, follow_redirects=False,
                                                  event_hooks={"request": [self._record_request], "response": [guard_visual_redirect]})
-        options = {"use_responses_api": False} if self.protocol != "compatible" else {}
+        if self.protocol in NATIVE_ADAPTERS:
+            return NativeChatModel(protocol=self.protocol, model_name=model, api_key=key, client=self.http_client,
+                                   base_url=settings["base_url"].rstrip("/"), timeout=settings["timeout_seconds"],
+                                   max_tokens=settings.get("max_output_tokens"))
         return ReasoningChatOpenAI(model=model, api_key=key, base_url=settings.get("base_url") or None,
                                    timeout=settings["timeout_seconds"], max_retries=0,
                                    max_tokens=settings.get("max_output_tokens"), openai_proxy=None,
-                                   http_client=self.http_client, replay_protocol=self.protocol, **options)
+                                   http_client=self.http_client, replay_protocol=self.protocol,
+                                   use_responses_api=None if self.protocol == "compatible" else False)
 
     def close(self):
         client, self.http_client = self.http_client, None

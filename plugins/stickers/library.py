@@ -13,7 +13,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from PIL import Image, UnidentifiedImageError
-from harness_host.sdk import PluginError
+from harness_host.sdk import Context, PluginError
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pictures(id TEXT PRIMARY KEY, name TEXT, description TEXT DEFAULT '', tags TEXT DEFAULT '[]',
@@ -395,111 +395,134 @@ def candidate_asset(ctx, key, tags, *, preview):
         return part
 
 
-def update(ctx, args):
-    action = args.get("action")
+def _save_selection(db: sqlite3.Connection, ctx: Context, args: dict) -> None:
+    if not ctx.session_id:
+        raise invalid("请选择要设置的伴侣")
+    try:
+        options = SelectionOptions.model_validate(args.get("selection"))
+    except ValidationError:
+        raise invalid("请使用正整数、有效的看图方式，并将三个排序依据各选择一次") from None
+    db.execute("INSERT OR REPLACE INTO selection_preferences(session,options) VALUES(?,?)",
+               (ctx.session_id, options.model_dump_json()))
+
+
+def _set_enabled(db: sqlite3.Connection, ctx: Context, args: dict) -> None:
+    db.execute("INSERT OR REPLACE INTO preferences VALUES(?,?)", (ctx.session_id, int(args.get("value") is True)))
+
+
+def _edit_picture(db: sqlite3.Connection, _ctx: Context, args: dict) -> None:
+    key = args.get("id")
+    current = picture(db, key)
+    if "category" in args:
+        save_category(db, key, args["category"])
+    name = field(args, "name", 160) or current["name"]
+    db.execute(
+        "UPDATE pictures SET name=?,description=?,tags=?,audience=?,favorite=?,requires_lore=? WHERE id=?",
+        (
+            name,
+            field(args, "description") if "description" in args else current["description"],
+            json.dumps(words(args["tags"])) if "tags" in args else current["tags"],
+            image_scope_edit(args) or current["audience"],
+            int(args["favorite"] is True) if "favorite" in args else current["favorite"],
+            int(args["requires_lore"] is True) if "requires_lore" in args else current["requires_lore"],
+            key,
+        ),
+    )
+
+
+def _edit_bulk(db: sqlite3.Connection, _ctx: Context, args: dict) -> None:
+    keys = words(args.get("ids", []))
+    scope = image_scope_edit(args)
+    for key in keys:
+        item = picture(db, key)
+        if "category" in args:
+            save_category(db, key, args["category"])
+        tags = list(dict.fromkeys(json.loads(item["tags"]) + words(args.get("add", []))))
+        remove = words(args.get("remove", []))
+        db.execute("UPDATE pictures SET tags=? WHERE id=?", (json.dumps([x for x in tags if x not in remove]), key))
+        if scope is not None:
+            db.execute("UPDATE pictures SET audience=? WHERE id=?", (scope, key))
+
+
+def _rename_tag(db: sqlite3.Connection, _ctx: Context, args: dict) -> None:
+    old, new = field(args, "old", 100), field(args, "new", 100)
+    if not old:
+        raise invalid("请选择标签")
+    for row in db.execute("SELECT id,tags FROM pictures").fetchall():
+        tags = json.loads(row["tags"])
+        if old in tags:
+            tags = list(dict.fromkeys(new if tag == old else tag for tag in tags if tag != old or new))
+            db.execute("UPDATE pictures SET tags=? WHERE id=?", (json.dumps(tags), row["id"]))
+
+
+def _link_lore(db: sqlite3.Connection, ctx: Context, args: dict) -> None:
     session = ctx.session_id
+    key = args.get("id")
+    picture(db, key)
+    lid = args.get("lore") or uuid4().hex
+    previous = db.execute("SELECT * FROM lore WHERE id=?", (lid,)).fetchone()
+    if args.get("lore") and not previous:
+        raise invalid("关联的梗不存在")
+    if args.get("reuse"):
+        if not previous or not allowed(previous["audience"], session):
+            raise invalid("请选择当前可用的梗")
+    else:
+        name, meaning = field(args, "name", 160), field(args, "meaning")
+        if not name or not meaning:
+            raise invalid("请填写梗名和背景")
+        scope = words(args.get("audience", [session]))
+        if not scope:
+            raise invalid("请选择知情范围")
+        origin = previous["origin"] if previous else session
+        source = previous["source_message"] if previous else None
+        if ctx.message_id and args.get("cite") and origin == session:
+            source = ctx.message_id
+        db.execute(
+            """INSERT INTO lore VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            name=excluded.name,meaning=excluded.meaning,aliases=excluded.aliases,example=excluded.example,
+            avoid=excluded.avoid,audience=excluded.audience,source_message=excluded.source_message""",
+            (
+                lid,
+                name,
+                meaning,
+                json.dumps(words(args.get("aliases", []))),
+                field(args, "example"),
+                field(args, "avoid"),
+                json.dumps(scope),
+                origin,
+                source,
+            ),
+        )
+    db.execute("INSERT OR REPLACE INTO links VALUES(?,?,?)", (key, lid, field(args, "reading")))
+
+
+def _unlink_lore(db: sqlite3.Connection, _ctx: Context, args: dict) -> None:
+    db.execute("DELETE FROM links WHERE picture=? AND lore=?", (args.get("id"), args.get("lore")))
+
+
+def _remove_picture(db: sqlite3.Connection, _ctx: Context, args: dict) -> None:
+    db.execute("DELETE FROM pictures WHERE id=?", (args.get("id"),))
+
+
+LIBRARY_ACTIONS = {
+    "selection": _save_selection,
+    "enabled": _set_enabled,
+    "picture": _edit_picture,
+    "bulk": _edit_bulk,
+    "rename_tag": _rename_tag,
+    "lore": _link_lore,
+    "unlink": _unlink_lore,
+    "remove": _remove_picture,
+}
+
+
+def update(ctx: Context, args: dict):
+    action = args.get("action")
     with database(ctx, write=True) as db:
-        if action == "selection":
-            if not session:
-                raise invalid("请选择要设置的伴侣")
-            try:
-                options = SelectionOptions.model_validate(args.get("selection"))
-            except ValidationError:
-                raise invalid("请使用正整数、有效的看图方式，并将三个排序依据各选择一次") from None
-            db.execute("INSERT OR REPLACE INTO selection_preferences(session,options) VALUES(?,?)",
-                       (session, options.model_dump_json()))
-        elif action == "enabled":
-            db.execute(
-                "INSERT OR REPLACE INTO preferences VALUES(?,?)", (session, int(args.get("value") is True))
-            )
-        elif action == "picture":
-            key = args.get("id")
-            current = picture(db, key)
-            if "category" in args:
-                save_category(db, key, args["category"])
-            name = field(args, "name", 160) or current["name"]
-            db.execute(
-                "UPDATE pictures SET name=?,description=?,tags=?,audience=?,favorite=?,requires_lore=? WHERE id=?",
-                (
-                    name,
-                    field(args, "description") if "description" in args else current["description"],
-                    json.dumps(words(args["tags"])) if "tags" in args else current["tags"],
-                    image_scope_edit(args) or current["audience"],
-                    int(args["favorite"] is True) if "favorite" in args else current["favorite"],
-                    int(args["requires_lore"] is True) if "requires_lore" in args else current["requires_lore"],
-                    key,
-                ),
-            )
-        elif action == "bulk":
-            keys = words(args.get("ids", []))
-            scope = image_scope_edit(args)
-            for key in keys:
-                item = picture(db, key)
-                if "category" in args:
-                    save_category(db, key, args["category"])
-                tags = list(dict.fromkeys(json.loads(item["tags"]) + words(args.get("add", []))))
-                remove = words(args.get("remove", []))
-                db.execute(
-                    "UPDATE pictures SET tags=? WHERE id=?",
-                    (json.dumps([x for x in tags if x not in remove]), key),
-                )
-                if scope is not None:
-                    db.execute(
-                        "UPDATE pictures SET audience=? WHERE id=?", (scope, key)
-                    )
-        elif action == "rename_tag":
-            old, new = field(args, "old", 100), field(args, "new", 100)
-            if not old:
-                raise invalid("请选择标签")
-            for row in db.execute("SELECT id,tags FROM pictures").fetchall():
-                tags = json.loads(row["tags"])
-                if old in tags:
-                    tags = list(dict.fromkeys(new if tag == old else tag for tag in tags if tag != old or new))
-                    db.execute("UPDATE pictures SET tags=? WHERE id=?", (json.dumps(tags), row["id"]))
-        elif action == "lore":
-            key = args.get("id")
-            picture(db, key)
-            lid = args.get("lore") or uuid4().hex
-            previous = db.execute("SELECT * FROM lore WHERE id=?", (lid,)).fetchone()
-            if args.get("lore") and not previous:
-                raise invalid("关联的梗不存在")
-            if args.get("reuse"):
-                if not previous or not allowed(previous["audience"], session):
-                    raise invalid("请选择当前可用的梗")
-            else:
-                name, meaning = field(args, "name", 160), field(args, "meaning")
-                if not name or not meaning:
-                    raise invalid("请填写梗名和背景")
-                scope = words(args.get("audience", [session]))
-                if not scope:
-                    raise invalid("请选择知情范围")
-                origin = previous["origin"] if previous else session
-                source = previous["source_message"] if previous else None
-                if ctx.message_id and args.get("cite") and origin == session:
-                    source = ctx.message_id
-                db.execute(
-                    """INSERT INTO lore VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
-                    name=excluded.name,meaning=excluded.meaning,aliases=excluded.aliases,example=excluded.example,
-                    avoid=excluded.avoid,audience=excluded.audience,source_message=excluded.source_message""",
-                    (
-                        lid,
-                        name,
-                        meaning,
-                        json.dumps(words(args.get("aliases", []))),
-                        field(args, "example"),
-                        field(args, "avoid"),
-                        json.dumps(scope),
-                        origin,
-                        source,
-                    ),
-                )
-            db.execute("INSERT OR REPLACE INTO links VALUES(?,?,?)", (key, lid, field(args, "reading")))
-        elif action == "unlink":
-            db.execute("DELETE FROM links WHERE picture=? AND lore=?", (args.get("id"), args.get("lore")))
-        elif action == "remove":
-            db.execute("DELETE FROM pictures WHERE id=?", (args.get("id"),))
-        else:
+        handler = LIBRARY_ACTIONS.get(action) if isinstance(action, str) else None
+        if handler is None:
             raise invalid("未知图库操作")
+        handler(db, ctx, args)
     return {"saved": True}
 
 

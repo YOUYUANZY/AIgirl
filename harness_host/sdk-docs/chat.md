@@ -157,6 +157,16 @@ registry.tool(name, factory, *, when=None, description=None, interactive=False,
 
 返回空白时操作以 `speech_not_recognized` 结束。成功时桌面把文字追加到开始录音时的草稿。录音字节仅供当次识别。
 
+本机识别沿用三个参数。处理器要把录音交给外部服务时，注册时必须用仅限关键字的 `upload_target` 指明实际接收方。每个云端提供方应有独立 ID 和可辨认的名称。
+
+```python
+registry.transcriber("local", "本机转写", local_handler)
+registry.transcriber("cloud", "云端转写（可能收费）", cloud_handler,
+                     upload_target="speech.example.com/workspace-a")
+```
+
+接收标识使用公开主机名或服务标识，按需包含区域或工作空间，总长 1–255 个字符。可用 `/` 分段，每段以英文字母或数字开头，其余字符还可用 `.`、`_`、`-`。标识会显示在授权提示、设置和操作详情里，禁止包含密钥、完整 URL 或查询参数。处理器只能把本段录音送往登记目标，目标变化需重新登记。宿主对每段录音核对提供方、接收目标和[本次或长期授权](../../api/media.md#录音转写)，检查未通过时不会调用处理器。长期许可在同一实例跨伴侣有效，用户可改回每次询问。
+
 ## 回合快照
 
 `ctx.turn` 是本次聊天或预览的只读快照。可读取 `operation_id, session_id, role_id, model_id, mode, input, tools, limits, now, input_created_at`。预览时操作 ID 为空。步骤信息包含 `max, used, reserved_for_main, source`。模型限制有对应的数据来源，未知值为 `None`。

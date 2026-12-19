@@ -31,8 +31,9 @@ from .model_config import BOOT_MODEL, DEFAULT_USE, ModelCatalog
 from .model_directory import directory_url, read_directory
 from .visual_inputs import candidate_image_request
 from .model_requests import observe_model_requests
+from .native_models import NativeChatModel
 from .models import CompatibleChatFactory, ReasoningChatOpenAI, apply_delivery_choice, describe_model, reported_model_cost
-from .native_settings import ChatPrompt, PacingSettings, SidebarSettings
+from .native_settings import ChatPrompt, PacingSettings, SidebarSettings, TranscriptionSettings
 from .reasoning import effective_reasoning, is_reasoning_block, reasoning_diagnostic
 from .plugins import Plugins
 from .sdk import Context, GENERATION_FIELDS, MEDIA_TYPES, Model, PluginPaths, Role, VisionInput
@@ -65,10 +66,33 @@ def message_io(message):
             result["content"] = [block for block in message.content if not is_reasoning_block(block)]
         result["tool_calls"] = message.tool_calls
         if message.additional_kwargs.get("tool_calls"):
-            result["raw_tool_calls"] = message.additional_kwargs["tool_calls"]
+            result["raw_tool_calls"] = [
+                {key: tool[key] for key in ("id", "type", "function") if key in tool}
+                for tool in message.additional_kwargs["tool_calls"] if isinstance(tool, dict)
+            ]
     if message.type == "tool":
         result["tool_call_id"] = message.tool_call_id
     return result
+
+
+def reported_count(value):
+    return value if type(value) is int and 0 <= value < 2**63 else None
+
+
+def validate_completion(message, finish_reason):
+    # 先结算已返回的用量，再阻止不完整的正文和工具进入发布、执行与记忆提交。
+    if finish_reason == "length":
+        raise HostError("reply_output_limit", "模型输出已截断，请检查输出上限与上下文窗口", 502)
+    if finish_reason in ("content_filter", "safety", "refusal"):
+        raise HostError("model_response_blocked", "模型服务拒绝了本次生成", 502)
+    if finish_reason == "network_error":
+        raise HostError("model_connection", "模型服务报告网络中断，未取得完整回复", 502)
+    ids = [call.get("id") for call in message.tool_calls]
+    if (finish_reason not in ("stop", "tool_calls", None)
+            or finish_reason == "tool_calls" and not ids
+            or any(not isinstance(key, str) or not key.strip() for key in ids)
+            or len(set(ids)) != len(ids) or message.invalid_tool_calls):
+        raise HostError("model_response_invalid", "模型服务返回了无效响应或工具参数", 502)
 
 
 class Host:
@@ -76,16 +100,21 @@ class Host:
 
     def __init__(self, root, model, max_steps, *, model_ready=True, model_limits=None, step_source="host",
                  project_plugins: Path | None = None, config_root: Path | None = None, fake=False,
-                 model_test_max_output_tokens=None, model_tools=False, fact_sample_limits, chat_pacing, startup_model=None):
+                 model_test_max_output_tokens=None, model_tools=False, anthropic_limit=None, fact_sample_limits, chat_pacing, startup_model=None):
         if type(max_steps) is not int or max_steps < 1:
             raise ValueError("模型步骤上限须为正整数")
         self.root = root
         self.store = Store(root)
         self.chat_prompt = ChatPrompt(root)
         self.sidebar = SidebarSettings(root)
+        self.transcriptions = TranscriptionSettings(root)
         self.pacing = PacingSettings(root, chat_pacing)
         startup = startup_model or {}
         declared = VisionInput.model_validate(startup["vision"]) if startup.get("vision") else None
+        if (isinstance(model, CompatibleChatFactory) and model.protocol == "anthropic"
+                and not (model_limits or {}).get("max_output_tokens")):
+            model_limits = {**(model_limits or {}), "max_output_tokens": anthropic_limit}
+            model.settings = {**model.settings, "max_output_tokens": anthropic_limit, "anthropic_default": True}
         self.model = Model(model, model_ready, model_limits or {},
                            vision=declared and declared.for_endpoint(startup.get("base_url"), startup.get("name")),
                            capabilities=frozenset({"tools"}) if fake or model_tools else frozenset(),
@@ -102,7 +131,7 @@ class Host:
         self._closing = Event()
         self.plugins = Plugins(root, self.store, self._plugin_failed, self.event, project_plugins=project_plugins)
         self.models = ModelCatalog(root / "model-config" / "config.toml", config_root or root, self.model,
-                                   self.plugins, fake=fake, startup=startup_model)
+                                   self.plugins, fake=fake, startup=startup_model, anthropic_limit=anthropic_limit)
         self.model_test_max_output_tokens = model_test_max_output_tokens
         self.interactive = InteractiveReplies(self)
         self.plugins.start()
@@ -336,7 +365,7 @@ class Host:
         model_settings = {("max_tokens" if key == "max_output_tokens" else key): value
                           for key, value in (generation or {}).get("values", {}).items() if key in model_spec.generation}
         reasoning = (generation or {}).get("reasoning")
-        if reasoning and isinstance(model, ReasoningChatOpenAI):
+        if reasoning and isinstance(model, (ReasoningChatOpenAI, NativeChatModel)):
             model_settings["reasoning_settings"] = reasoning
 
         @wrap_model_call
@@ -412,13 +441,31 @@ class Host:
                     runtime_log("ERROR", "LOG_GAP", "模型请求地址未记录", component="host.metering",
                                 operation_id=operation, owner=owner, call_id=call, tags=["host.log_gap"])
 
-            with observe_model_requests(record_request), candidate_image_request(previews):
-                response = handler(request)
+            try:
+                with observe_model_requests(record_request), candidate_image_request(previews):
+                    response = handler(request)
+            except (APIConnectionError, APIStatusError) as error:
+                if not isinstance(model_spec.factory, CompatibleChatFactory) or model_spec.factory.single_request:
+                    raise
+                if isinstance(error, APITimeoutError):
+                    raise HostError("model_timeout", "模型请求超时，远端结果和费用可能未知", 504) from error
+                if isinstance(error, APIConnectionError):
+                    raise HostError("model_connection", "未收到模型服务响应，请检查连接", 502) from error
+                if error.status_code in (401, 403):
+                    raise HostError("model_authentication", "请检查模型凭据和访问权限", 502) from error
+                if error.status_code == 429:
+                    raise HostError("model_rate_limit", "模型服务暂时限流，请稍后重试", 502) from error
+                raise HostError("model_rejected", f"模型服务拒绝请求（HTTP {error.status_code}）", 502) from error
 
             # 模型已返回后立即结算，后续工具或发布失败也保留本步用量。
             results = [item for item in response.result if isinstance(item, AIMessage)]
             message = results[-1]
-            usage = message.usage_metadata or {}
+            usage = message.usage_metadata or message.response_metadata.get("partial_usage") or {}
+            raw = message.response_metadata.get("token_usage")
+            if isinstance(model, ReasoningChatOpenAI) and isinstance(raw, dict):
+                # LangChain 将缺报值补为零，账本使用服务商实际给出的字段。
+                usage = {**usage, "input_tokens": reported_count(raw.get("prompt_tokens")),
+                         "output_tokens": reported_count(raw.get("completion_tokens"))}
             requests = model_call["requests"]
             cost = reported_model_cost(message, requests[-1]["url"] if requests else None)
             model_output = {**previous_step, "messages": [message_io(item) for item in results],
@@ -433,6 +480,11 @@ class Host:
             self.report_usage(operation, owner, call, kind="chat", cost_usd=cost, reported=cost is not None,
                               input_tokens=usage.get("input_tokens"), output_tokens=usage.get("output_tokens"),
                               native_result=True, model_call=model_call, limits=limits)
+            if isinstance(model, (NativeChatModel, ReasoningChatOpenAI)):
+                # 工具子回合把无工具的长度终止交还调用方，以便按自己的事务语义处理。
+                if not (stop_at_receipt and finish_reason == "length" and not message.tool_calls
+                        and not message.invalid_tool_calls):
+                    validate_completion(message, finish_reason)
             calls.requested(call, message)
             if interactive is None:
                 self._check_cancel(operation)
@@ -585,9 +637,10 @@ class Host:
                 "mode": "test" if test else "list", "fake": self.models.fake,
             })
             root = self.models.credentials.directory(connection.base_url, connection.api_key_env)
-            entries = read_directory(root, connection, url, fake=self.models.fake, instance_key=root != self.models.project)
+            entries, more = read_directory(root, connection, url, fake=self.models.fake,
+                                           instance_key=root != self.models.project)
             return {"operation_id": operation.id, "connection_id": connection_id, "revision": revision,
-                    "model_count": len(entries), "model_calls": 0, "fake": self.models.fake,
+                    "model_count": len(entries), "has_more": more, "model_calls": 0, "fake": self.models.fake,
                     "duration_ms": round((monotonic() - started) * 1000)}
 
         receipt = self.operate(operation, read)
@@ -616,6 +669,8 @@ class Host:
         except APIConnectionError as error:
             raise HostError("model_test_connection", "未收到服务商响应，请检查连接", 502) from error
         except APIStatusError as error:
+            if error.status_code == 429:
+                raise HostError("model_test_rate_limit", "模型服务暂时限流，请稍后重试", 502) from error
             raise HostError("model_test_rejected", "服务商拒绝了模型请求", 502) from error
         finally:
             self.models.release(spec)
@@ -667,8 +722,9 @@ class Host:
                 limits = turn_limits(meter, self.step_source, key, spec)["model"]
                 window = RequestWindow.create(limits, None, [convert_to_openai_tool(t) for t in private],
                                               [], {}, None, "")
+            reasoning = effective_reasoning(snapshot.reasoning(key), None)
             output, _ = self._run(operation.id, messages, instance(key, spec), private, meter, owner, key, spec,
-                                  reserve=keep, use_id=use_id, tool_owners={t.name: owner for t in private},
+                                  generation=effective_generation(None, spec, reasoning), reserve=keep, use_id=use_id, tool_owners={t.name: owner for t in private},
                                   request_window=window, stop_at_receipt=bool(private))
             return output
 
@@ -979,20 +1035,30 @@ class Host:
         if not self.store.history(session, message):
             raise HostError("message_missing", "消息已删除或不属于该时间线", 404)
 
-    def transcribe(self, operation, provider, audio, mime):
-        self._session(operation.session)
+    def transcriber(self, provider):
         owner, _, name = provider.partition(".")
         plugin = self.plugins.active.get(owner)
         spec = plugin.registry.transcribers.get(name) if plugin else None
         if spec is None:
             raise HostError("transcriber_missing", "语音转写插件当前不可用", 404)
+        return plugin, spec
+
+    def transcribe(self, operation, provider, audio, mime, *, upload_target=None, confirm_upload=False):
+        self._session(operation.session)
+        plugin, spec = self.transcriber(provider)
+        details = {"provider": provider, "mime": mime, "bytes": len(audio)}
+        if upload_target is not None and upload_target != spec.upload_target:
+            raise HostError("transcription_target_changed", "接收方已变化，请刷新后重新选择", 409)
+        if spec.upload_target:
+            if not upload_target or (not confirm_upload and self.transcriptions.read().get(provider) != spec.upload_target):
+                raise HostError("transcription_confirmation_required", "请确认向所选服务发送本段录音", 409)
+            details.update(upload_target=spec.upload_target, authorization="once" if confirm_upload else "persistent")
         snapshot = self.models.snapshot()
         _, runner = self._runner(operation, Metering(self.max_steps), snapshot,
                                  *snapshot.resolve(DEFAULT_USE, preview=True), default_use=DEFAULT_USE)
         context = Context(self, plugin, operation.id, operation.session, runner, "transcription")
         self._check_cancel(operation.id)
-        self.event(operation.id, owner, "transcription_received",
-                   {"provider": provider, "mime": mime, "bytes": len(audio)})
+        self.event(operation.id, plugin.id, "transcription_received", details)
         text = spec.handler(context, audio, mime)
         if not isinstance(text, str) or not text.strip():
             raise HostError("speech_not_recognized", "没有识别到文字", 422)

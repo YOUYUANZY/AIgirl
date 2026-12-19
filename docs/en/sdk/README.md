@@ -13,6 +13,7 @@ Choose an API based on what starts the action.
 | Run a command when someone clicks a button in chat | [Commands and buttons](python.md#commands-and-buttons) | The dice example below |
 | Let a companion decide when to look up earlier messages | [Tools](chat.md#tool-selection-and-construction) | [Chat history](../../../plugins/chat_history/plugin.py) |
 | Include the current time in each turn | [Material providers](chat.md#material-providers) | [Real time](../../../plugins/real_time/plugin.py) |
+| Turn a recording into a draft | [Speech transcription](chat.md#speech-transcription) | [Local transcription and upload consent](../api/media.md#transcribe-a-recording) |
 | Manage content on a separate page | [Page messages](pages.md) | [Stickers](../plugins/stickers.md) |
 | Organize information periodically while the app is open | [Background jobs](python.md#background-jobs) | [Memory](../plugins/memory.md) |
 

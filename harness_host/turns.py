@@ -10,7 +10,8 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from uuid import uuid4
 
 from .context_window import QuoteTarget, RequestWindow, MESSAGE_OVERHEAD, estimate, message_cost
-from .models import CompatibleChatFactory, DEEPSEEK_HISTORY_PREFIX
+from .models import CompatibleChatFactory, PUBLIC_HISTORY_PREFIX
+from .providers import protocol_rules
 from .tool_catalog import bind_selected
 
 from harness import Metering, assemble_messages
@@ -28,10 +29,14 @@ from .errors import HostError
 MAIN_STEP_RESERVE = 1
 
 
-def uses_deepseek_history(model, generation):
+def uses_public_history(model, generation):
     reasoning = (generation or {}).get("reasoning") or {}
-    return (isinstance(model.factory, CompatibleChatFactory) and model.factory.protocol == "deepseek"
-            and reasoning.get("enabled") is not False)
+    if not isinstance(model.factory, CompatibleChatFactory):
+        return False
+    rules = protocol_rules(model.factory.protocol)
+    if rules.native_api or rules.replay == "signatures":
+        return True
+    return rules.replay == "required_content" and reasoning.get("enabled") is not False
 
 
 @dataclass(frozen=True)
@@ -79,7 +84,10 @@ def model_limits(step_source, model_id, model):
     fields = {key: model.limits.get(key) if model else None for key in
               ("input_token_budget", "max_output_tokens", "context_window_tokens")}
     source = (model and model.source) or (step_source.partition(":")[0] if model_id == "configured" else model_id)
-    return {**fields, "sources": {key: source if value is not None else None for key, value in fields.items()}}
+    sources = {key: source if value is not None else None for key, value in fields.items()}
+    if model and isinstance(model.factory, CompatibleChatFactory) and model.factory.settings.get("anthropic_default"):
+        sources["max_output_tokens"] = "config.toml:harness_host.anthropic_max_output_tokens"
+    return {**fields, "sources": sources}
 
 
 def turn_limits(meter, step_source, model_id, model, *, reserve=0, generation=None):
@@ -155,7 +163,7 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
     full_facts = any("turn_facts" in plugin.manifest.requires and
                      (plugin.registry.tools or plugin.registry.contexts or plugin.registry.transforms)
                      for plugin in active.values())
-    direct = uses_deepseek_history(model, generation)
+    direct = uses_public_history(model, generation)
     def lower_cost(row):
         # A quoted, projected or replayed body can change. Only count its guaranteed message overhead.
         if (row.get("reply_to") or row["id"] in (history_projection or {}) or (direct and row["role"] == "assistant")
@@ -316,7 +324,7 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
                 plan["delivery"] = "interactive"
     window = RequestWindow.create(turn.limits["model"], policy.settings.context_window_tokens if policy else None,
                                   schemas, history, origins, project, input_time)
-    window.deepseek_history = bool(schemas) and uses_deepseek_history(model, generation)
+    window.public_history = bool(schemas) and uses_public_history(model, generation)
     window.offer_quotes = delivery == "interactive" and any(
         fn["function"]["name"] == "send_text" and "reply_to" in fn["function"]["parameters"]["properties"]
         for fn in schemas
@@ -358,11 +366,11 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
                 if window.offer_quotes and len(refs) == 1:
                     body = "\n".join(p["content"] for p in row["parts"])
                     if replay:
-                        payload = replay[-1].text.removeprefix(DEEPSEEK_HISTORY_PREFIX)
+                        payload = replay[-1].text.removeprefix(PUBLIC_HISTORY_PREFIX)
                         body = (replay[0].tool_calls[0]["args"]["text"] if len(replay) > 1 and replay[0].tool_calls[0]["name"] == "send_text" else json.loads(payload)["content"])
                     if replay or (message.type in {"human", "ai"} and message.text == body):
                         window.quote_sources[message.id] = (QuoteTarget(row["id"], row["role"], body),)
-        if quotes or (window.deepseek_history and message.type == "ai"):
+        if quotes or (window.public_history and message.type == "ai"):
             excerpts = [{**({"来源": ref} if len(refs) > 1 else {}),
                          "role": q["role"], "parts": q["parts"]} for ref, q in quotes]
             updated = window.attach_quotes(message, excerpts, separate=bool(replay))

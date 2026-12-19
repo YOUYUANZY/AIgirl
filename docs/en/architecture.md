@@ -60,7 +60,7 @@ At startup, the host selects an installation for each plugin ID, validates `plug
 
 Presets uses V8 to run templates. Speech recognition depends on PyAV and sherpa-onnx. Each plugin stores its libraries in its own `dependencies/` directory. The host starts separate Python workers on demand with the same interpreter and separate module search paths. This allows different library versions to coexist at the cost of process startup and interprocess communication.
 
-Speech synthesis uses a Python environment and models you configure separately. Workers isolate dependencies but still run with your Windows account's permissions. Load only trusted plugins. See the [worker lifecycle implementation](../../harness_host/plugin_workers.py) and the [worker tutorial](sdk/workers.md).
+You provide the local speech models. Some synthesis models run with the bundled sherpa-onnx library. CosyVoice and Qwen3-TTS use a separate Python environment. Cloud transcription and synthesis require credentials and user consent and may incur charges. Workers isolate dependencies but still run with your Windows account's permissions. Load only trusted plugins. See the [worker lifecycle implementation](../../harness_host/plugin_workers.py) and the [worker tutorial](sdk/workers.md).
 
 ### Why keep memory separate from chat?
 

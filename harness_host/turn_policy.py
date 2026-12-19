@@ -9,6 +9,8 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
 from .errors import HostError
+from .models import CompatibleChatFactory
+from .providers import ignored_generation
 from .sdk import Context, GENERATION_FIELDS, MaterialUse, PolicyState, PromptMessage, TurnAssembly, TurnInput, TurnSettings
 from .store import encode
 from .turn_facts import FactDependency, FactRead, bounded_sample
@@ -129,11 +131,13 @@ def effective_generation(selected, model, reasoning=None):
     result = {"values": values, "sources": sources}
     if reasoning is not None:
         result["reasoning"] = reasoning
-        if reasoning["enabled"] and reasoning["protocol"] == "deepseek":
-            ignored = values.keys() & {"temperature", "frequency_penalty", "presence_penalty"}
-            if ignored:
-                result["ignored"] = {key: {"value": values.pop(key), "source": sources.pop(key),
-                                            "reason": "deepseek_thinking"} for key in sorted(ignored)}
+    if isinstance(model.factory, CompatibleChatFactory):
+        protocol = model.factory.protocol
+        ignored = ignored_generation(protocol, model.factory.settings["name"], reasoning, values)
+        if ignored:
+            reason = "deepseek_thinking" if protocol == "deepseek" and (not reasoning or reasoning["enabled"]) else protocol + "_unsupported"
+            result["ignored"] = {key: {"value": values.pop(key), "source": sources.pop(key),
+                                       "reason": reason} for key in sorted(ignored)}
     return result
 
 

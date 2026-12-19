@@ -21,7 +21,7 @@ from .chat_models import ChatModelSelection
 from . import appearance, avatars, image_inputs
 from .logs import runtime_log
 from .model_config import BasicModelUpdate, ConfigChange, DEFAULT_USE, RecordID
-from .native_settings import PacingUpdate, PromptUpdate, SidebarUpdate
+from .native_settings import PacingUpdate, PromptUpdate, SidebarUpdate, TranscriptionUpdate
 from .sdk import CAPABILITIES, HOST_API_VERSION, MEDIA_TYPES
 from .queries import EventQuery, HistoryQuery, LogOrdinal, LogQuery, LogScope, OperationRead, ToolQuery, UsageQuery
 from .service import Host, HostError, Operation
@@ -177,9 +177,13 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
     sample_limits = (defaults["fact_sample_items"], defaults["fact_sample_chars"])
     if any(type(value) is not int or value < 1 for value in sample_limits):
         raise ValueError("事实取样上限须为正整数")
+    anthropic_limit = defaults.get("anthropic_max_output_tokens")
+    if anthropic_limit is not None and (type(anthropic_limit) is not int or anthropic_limit < 1):
+        raise ValueError("harness_host.anthropic_max_output_tokens 须为正整数")
     host = Host(data_root.resolve(), model, max_steps, model_ready=model_ready,
                 model_limits=model_limits, step_source=step_source, project_plugins=project_plugins,
                 config_root=config_root, fake=fake, model_test_max_output_tokens=model_test_max_output_tokens,
+                anthropic_limit=anthropic_limit,
                 model_tools=model_tools, fact_sample_limits=sample_limits,
                 chat_pacing=defaults["chat_pacing"] if chat_pacing is None else chat_pacing,
                 startup_model=defaults.get("model", {}) if startup_model is None else startup_model)
@@ -282,7 +286,13 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
         """返回版本、能力、假模型状态及本次启动运行的扩展。"""
         snapshot = host.models.snapshot()
         default_id = snapshot.selected(DEFAULT_USE)
-        extensions = host.plugins.extensions()
+        try:
+            grants = host.transcriptions.read()
+        except HostError as error:
+            # 损坏的授权记录不能阻断聊天启动，也不能被当作允许上传。
+            runtime_log("ERROR", "TRANSCRIPTION_READ_FAILED", str(error), component="host.settings")
+            grants = {}
+        extensions = host.plugins.extensions(grants)
         extensions["roles"] = host.interactive_roles(extensions["roles"], snapshot)
         return {"host_api": HOST_API_VERSION, "capabilities": sorted(CAPABILITIES), "fake": fake,
                 "model_ready": snapshot.status(DEFAULT_USE) == "ready", "model_config_error": snapshot.error,
@@ -345,6 +355,22 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
             pinned = host.sidebar.save(body)
             host.event(operation.id, "host", "sidebar_updated", body.model_dump())
             return {"pinned": pinned, "operation_id": operation.id, "model_calls": 0}
+
+        return host.operate(operation, save, serial=False, replay=True)
+
+    @app.put("/native/settings/transcriptions/{provider}")
+    def set_transcription_upload(provider: str, body: TranscriptionUpdate, request: Request):
+        operation = operation_for(request)
+
+        def save():
+            _, spec = host.transcriber(provider)
+            if not spec.upload_target:
+                raise HostError("transcriber_local", "此转写提供方无需上传授权", 409)
+            if body.upload_target != spec.upload_target:
+                raise HostError("transcription_target_changed", "接收方已变化，请刷新后重新选择", 409)
+            host.transcriptions.save(provider, body)
+            return {"operation_id": operation.id, "provider": provider, "upload_target": spec.upload_target,
+                    "upload_allowed": body.allowed, "model_calls": 0}
 
         return host.operate(operation, save, serial=False, replay=True)
 
@@ -479,7 +505,10 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
         return host.interactive.accept(op, previous=body.previous_reply_operation_id.hex)
 
     @app.post("/native/sessions/{session}/transcriptions/{provider}")
-    async def transcribe(session: UUID, provider: str, request: Request):
+    async def transcribe(session: UUID, provider: str, request: Request, upload_target: str | None = None,
+                         confirm_upload: Literal["true", "false"] = "false"):
+        if any(len(request.query_params.getlist(key)) > 1 for key in ("upload_target", "confirm_upload")):
+            raise HostError("transcription_query_invalid", "录音授权参数重复", 422)
         op = operation_for(request, session.hex)
         mime = request.headers.get("Content-Type", "").partition(";")[0].strip().lower()
         if mime not in RECORDING_TYPES:
@@ -491,8 +520,12 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
             audio.extend(chunk)
         if not audio:
             raise HostError("recording_empty", "录音为空", 422)
-        return await run_in_threadpool(host.operate, op, lambda: host.transcribe(op, provider, bytes(audio), mime),
-                                       cancellable=True, serial=False)
+
+        def submit():
+            return host.transcribe(op, provider, bytes(audio), mime, upload_target=upload_target,
+                                   confirm_upload=confirm_upload == "true")
+
+        return await run_in_threadpool(host.operate, op, submit, cancellable=True, serial=False)
 
     @app.post("/native/sessions/{session}/turn-preview")
     def preview(session: UUID, body: TurnPreview):

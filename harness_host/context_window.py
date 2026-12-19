@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from .errors import HostError
-from .models import deepseek_public_history
+from .models import public_history
 from .store import encode
 from .tokenization import local_tokenizer
 
@@ -21,6 +21,10 @@ MESSAGE_OVERHEAD = 4
 
 
 def message_cost(message):
+    # 原生续步块已含正文、思考与工具参数，只估算线上实际回传的一份。
+    for key in ("anthropic_blocks", "gemini_parts"):
+        if blocks := message.additional_kwargs.get(key):
+            return MESSAGE_OVERHEAD + estimate(encode(blocks))
     fields = [message.content, message.name, getattr(message, "tool_calls", None),
               getattr(message, "tool_call_id", None), message.additional_kwargs]
     return MESSAGE_OVERHEAD + sum(estimate(item if isinstance(item, str) else encode(item)) for item in fields if item)
@@ -50,7 +54,7 @@ class RequestWindow:
     sources: dict
     history_costs: dict = field(default_factory=dict)
     offer_quotes: bool = False
-    deepseek_history: bool = False
+    public_history: bool = False
     quote_notes: dict = field(default_factory=dict)
     delivery_ids: set[str] = field(default_factory=set)
     delivery_note: SystemMessage | None = None
@@ -63,9 +67,9 @@ class RequestWindow:
     match_groups: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def attach_quotes(self, message, quotes, *, separate=False):
-        if (self.deepseek_history and message.type == "ai" and not message.tool_calls
+        if (self.public_history and message.type == "ai" and not message.tool_calls
                 and not message.invalid_tool_calls and "reasoning_content" not in message.additional_kwargs):
-            return HumanMessage(id=message.id, content=deepseek_public_history(message.content, **({"quote": quotes} if quotes else {})))
+            return HumanMessage(id=message.id, content=public_history(message.content, **({"quote": quotes} if quotes else {})))
         if not quotes:
             return message
         excerpt = "引用：" + encode(quotes)

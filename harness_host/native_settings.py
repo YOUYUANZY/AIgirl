@@ -16,7 +16,7 @@ from pydantic import (AfterValidator, BaseModel, ConfigDict, Field, SecretStr, S
 from . import prompt_files
 from .errors import HostError
 from .logs import runtime_log
-from .sdk import identifier
+from .sdk import identifier, transcription_target
 
 
 class PromptUpdate(BaseModel):
@@ -90,6 +90,45 @@ class SidebarSettings:
             except OSError as error:
                 raise HostError("sidebar_write_failed", "保存侧栏设置失败", 500) from error
             return pages
+
+
+UploadTarget = Annotated[str, AfterValidator(transcription_target)]
+_transcription_grants = TypeAdapter(dict[str, UploadTarget])
+
+
+class TranscriptionUpdate(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    upload_target: UploadTarget
+    allowed: bool
+
+
+class TranscriptionSettings:
+    """按提供方保存一个接收目标。撤销或换目标时不影响其他服务。"""
+
+    def __init__(self, root: Path):
+        self.path = root / "settings" / "transcriptions.json"
+        self.lock = RLock()
+
+    def read(self) -> dict[str, str]:
+        with self.lock:
+            try:
+                return _transcription_grants.validate_json(self.path.read_bytes(), strict=True)
+            except FileNotFoundError:
+                return {}
+            except (OSError, ValidationError) as error:
+                raise HostError("transcription_read_failed", "请检查 settings/transcriptions.json 录音授权", 500) from error
+
+    def save(self, provider: str, update: TranscriptionUpdate):
+        with self.lock:
+            grants = self.read()
+            if update.allowed:
+                grants[provider] = update.upload_target
+            else:
+                grants.pop(provider, None)
+            try:
+                replace_text(self.path, _transcription_grants.dump_json(grants, indent=2).decode())
+            except OSError as error:
+                raise HostError("transcription_write_failed", "保存录音授权失败", 500) from error
 
 
 class ChatPrompt:
