@@ -1,6 +1,7 @@
 """发现并装配可信项目源码与本地 ZIP，维护插件配置和运行状态。"""
 
 from dataclasses import dataclass
+from hashlib import file_digest, sha256
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from re import fullmatch
@@ -12,11 +13,19 @@ from uuid import uuid4
 from zipfile import ZipFile
 import json
 
+from .distribution import Distribution, canonical, safe_entries, tree_digest
+from .errors import HostError
 from .sdk import CAPABILITIES, HOST_API_VERSION, Registrar, _PLACEMENT_SCOPES, identifier, resource_path
 from .plugin_workers import PythonWorker, WorkerSpec, parse_worker, validate_workers
 
 
 PROJECT_SLOT = "project"
+
+
+class SourceChange(HostError):
+    def __init__(self, name, confirmation):
+        super().__init__("source_change", f"将官方插件 {name} 替换为本地 ZIP，新代码能读取同 ID 的私有数据。", 409)
+        self.confirmation = confirmation
 
 
 @dataclass(frozen=True)
@@ -131,7 +140,8 @@ def _validate_registration_capabilities(manifest: Manifest, registry: Registrar)
 class Plugins:
     """维护插件来源、启停配置和启动时发布的插件注册。"""
 
-    def __init__(self, root, store, failed, event, *, project_plugins: Path | None = None):
+    def __init__(self, root, store, failed, event, *, distribution: Distribution, project_plugins: Path | None = None):
+        self.distribution = distribution
         self.root = (root / "plugins").resolve()
         self.legacy_root = root / "packages"
         self.store = store
@@ -150,11 +160,17 @@ class Plugins:
                 entry.name: entry for entry in directory.iterdir()
                 if entry.is_dir() and entry.resolve().parent == directory and (entry / "plugin.json").is_file()
             }
+            if (directory.parent / "version.txt").is_file():
+                self.sources = {k: v for k, v in self.sources.items() if k == "market"}
         saved = {row["id"]: row for row in self.store.plugin_rows()}
+        sources = self.store.plugin_sources()
         for name in sorted(saved.keys() | self.sources.keys()):
             row = saved.get(name, {})
             desired, previous = row.get("desired"), row.get("previous")
             enabled, failure = bool(row.get("enabled")), row.get("failure")
+            if name == "market" and desired not in (None, PROJECT_SLOT):
+                self.failed(name, ActivationError("内置市场不能从用户安装槽位加载"))
+                continue
             if desired in (None, PROJECT_SLOT):
                 self._remove(name, previous)
                 previous = None
@@ -172,12 +188,15 @@ class Plugins:
 
             # 新版本完整激活才发布注册。失败时尝试上一个可用版本。
             try:
-                self.active[name] = self._activate(name, desired)
+                self.active[name] = self._activate(name, desired, sources.get(desired))
             except (Exception, SystemExit) as error:
                 failure, failed_operation = self.failed(name, error)
+                if desired in sources:
+                    self.event(sources[desired]["operation"], name, "distribution_stage",
+                               {"stage": "activation_failed", "operation_id": failed_operation})
                 if previous and previous != desired:
                     try:
-                        self.active[name] = self._activate(name, previous)
+                        self.active[name] = self._activate(name, previous, sources.get(previous))
                     except (Exception, SystemExit) as rollback_error:
                         reason, _ = self.failed(name, rollback_error)
                         failure += f"；回退失败，{reason}"
@@ -189,6 +208,9 @@ class Plugins:
                         continue
                 self.store.plugin_state(name, desired, previous, True, failure)
             else:
+                if desired in sources and previous != desired:
+                    self.event(sources[desired]["operation"], name, "distribution_stage",
+                               {"stage": "activated", "version": self.active[name].manifest.version})
                 # ZIP 保留上次回退的诊断，源码修复后清除激活失败状态。
                 retained = None if desired == PROJECT_SLOT else desired
                 failure = None if desired == PROJECT_SLOT else failure
@@ -234,12 +256,29 @@ class Plugins:
         except (OSError, ValueError) as error:
             self.failed(name, error, "migrate")
 
-    def _activate(self, name, slot):
+    def _activate(self, name, slot, source):
+        if source and source["origin"] == "official":
+            if reason := self.distribution.plugin_incompatibility(source):
+                raise ActivationError(reason)
         try:
             root = self._candidate_root(name, slot)
             manifest = read_manifest(root)
         except (OSError, ValueError) as error:
             raise ActivationError("无法读取有效的 plugin.json") from error
+        if name == "market":
+            if slot != PROJECT_SLOT or manifest.backend or manifest.frontend != "ui/index.html":
+                raise ActivationError("内置市场仅允许受信任页面")
+            lock = root.parent / "market.lock.json"
+            if lock.is_file() or (root.parent.parent / "version.txt").is_file():
+                if json.loads(lock.read_text("utf8")) != {"version": manifest.version, "sha256": tree_digest(root)}:
+                    raise ActivationError("内置市场文件与发行记录不一致")
+            elif root != Path(__file__).resolve().parents[1] / "plugins/market":
+                raise ActivationError("缺少内置市场发行记录")
+        path = self._check_package(root, name, manifest)
+        return self._load(root, slot, manifest, path)
+
+    @staticmethod
+    def _check_package(root, name, manifest):
         if manifest.id != name:
             raise ActivationError("plugin.json 的 id 须和项目目录名或安装 ID 一致")
         if manifest.host_api != HOST_API_VERSION:
@@ -265,6 +304,10 @@ class Plugins:
         except (ValueError, OSError) as error:
             reason = str(error) if isinstance(error, ValueError) else "无法读取 Python 组件文件"
             raise ActivationError(reason) from error
+        return path
+
+    def _load(self, root, slot, manifest, path):
+        name = manifest.id
         registry = Registrar(workers={spec.name: PythonWorker(root / "workers" / spec.name)
                                       for spec in manifest.workers})
         module_name = None
@@ -323,47 +366,108 @@ class Plugins:
                 if loaded == plugin.module_name or loaded.startswith(plugin.module_name + "."):
                     sys.modules.pop(loaded)
 
-    def install(self, archive):
-        with self._lock, ZipFile(archive) as package:
-            entries = package.infolist()
-            manifest_entry = next((entry for entry in entries
-                                   if not entry.is_dir() and Path(entry.filename) == Path("plugin.json")), None)
-            if manifest_entry is None:
-                raise ValueError("插件包根目录缺少 plugin.json")
-            manifest = parse_manifest(package.read(manifest_entry).decode("utf-8"))
-            slot = uuid4().hex
-            target = self._installed_path(manifest.id, slot)
-            target.mkdir(parents=True)
-            # 宿主只加载已登记的槽位。完整解包后再提交安装记录。
-            try:
-                for entry in entries:
-                    name = PurePosixPath(entry.filename)
-                    path = (target / name).resolve()
-                    if manifest.workers and (entry.filename != name.as_posix() + ("/" if entry.is_dir() else "")
-                                             or any(part.endswith((" ", ".")) or PureWindowsPath(part).is_reserved()
-                                                    for part in name.parts)):
-                        raise ValueError("组件包路径无效")
-                    if ("\\" in entry.filename or ":" in entry.filename or name.is_absolute()
-                            or ".." in name.parts or not path.is_relative_to(target)):
-                        raise ValueError("插件包含有越界路径")
-                    if not entry.is_dir():
-                        path.parent.mkdir(parents=True, exist_ok=True)
-                        with path.open("xb") as output, package.open(entry) as source:
-                            copyfileobj(source, output)
-                validate_workers(target, manifest.workers, manifest.backend, manifest.frontend)
-                row = next((item for item in self.store.plugin_rows() if item["id"] == manifest.id), None)
-                active = self.active.get(manifest.id)
-                previous = active.slot if active and active.slot != PROJECT_SLOT else row and row["previous"]
-                enabled = bool(row["enabled"]) if row and row["desired"] else True
-                self.store.plugin_state(manifest.id, slot, previous, enabled)
-            except BaseException:
-                self._remove(manifest.id, slot)
-                raise
+    def _protect_changes(self, name, source):
+        root = self._candidate_root(name, source["slot"])
+        if source["owner"] != name or tree_digest(root) != source["tree_digest"]:
+            raise HostError("package_modified", "已安装包有本地改动，请保留修改后再自行卸载或重装。", 409)
 
-            # 清理本次替换的未运行候选。当前版本保留至下次启动完成。
-            if row and row["desired"] != previous:
-                self._remove(manifest.id, row["desired"])
-            return manifest
+    def selection(self, name):
+        row = next((r for r in self.store.plugin_rows() if r["id"] == name), None)
+        return sha256(canonical(row)).hexdigest()
+
+    def install(self, archive, operation, confirmation=None):
+        return self._register([(archive, None)], operation, confirmation=confirmation)[0][0]
+
+    def install_official(self, packages, operation, *, max_bytes, validate):
+        registered = self._register(packages, operation, max_bytes=max_bytes, validate=validate)
+        return [{"id": manifest.id, "version": manifest.version, "enabled": enabled}
+                for manifest, enabled in registered]
+
+    def _register(self, packages, operation, *, confirmation=None, max_bytes=None, validate=None):
+        staged, states, sources, results, obsolete = [], [], [], [], []
+        with self._lock:
+            saved = {row["id"]: row for row in self.store.plugin_rows()}
+            origins = self.store.plugin_sources()
+            try:
+                for archive, official in packages:
+                    with ZipFile(archive) as package:
+                        entries = safe_entries(package, max_bytes) if official else package.infolist()
+                        try:
+                            manifest = parse_manifest(package.read("plugin.json").decode("utf8"))
+                        except KeyError as error:
+                            raise ValueError("插件包根目录缺少 plugin.json") from error
+                        name = manifest.id
+                        if name == "market":
+                            raise HostError("builtin_plugin", "内置市场仅随本体更新。", 409)
+                        if official:
+                            targets = {w.target for w in manifest.workers}
+                            if (any(getattr(manifest, k) != official[k] for k in ("id", "version", "title", "host_api"))
+                                    or list(manifest.requires) != official["requires"]
+                                    or targets != ({official["worker_target"]} if official["worker_target"] else set())):
+                                raise ValueError("包内清单与发布信息不一致")
+                        row = saved.get(name, {})
+                        if official:
+                            digest = official["sha256"]
+                        else:
+                            archive.seek(0)
+                            digest = file_digest(archive, "sha256").hexdigest()
+                        if row.get("desired") not in (None, PROJECT_SLOT):
+                            old = origins.get(row["desired"])
+                            if official and not old:
+                                raise HostError("package_untracked", "缺少原包摘要，请先备份插件文件并自行卸载。", 409)
+                            if not official and old and old["origin"] == "official":
+                                expected = sha256(canonical([row, digest])).hexdigest()
+                                if confirmation != expected:
+                                    raise SourceChange(name, expected)
+                            if official or (old and old["origin"] == "official"):
+                                self._protect_changes(name, old)
+                        slot = uuid4().hex
+                        target = self._installed_path(name, slot)
+                        target.mkdir(parents=True)
+                        staged.append((name, slot))
+                        self._unpack(package, entries, target, manifest)
+                        if official:
+                            self._check_package(target, name, manifest)
+                        else:
+                            validate_workers(target, manifest.workers, manifest.backend, manifest.frontend)
+                        sources.append((slot, name, operation, "official" if official else "local",
+                                        digest, tree_digest(target), official["min_app"] if official else None,
+                                        official["max_app"] if official else None))
+                    active = self.active.get(name)
+                    previous = active.slot if active and active.slot != PROJECT_SLOT else row.get("previous")
+                    enabled = bool(row["enabled"]) if row.get("desired") else True
+                    states.append((name, slot, previous, enabled))
+                    results.append((manifest, enabled))
+                    if row.get("desired") != previous:
+                        obsolete.append((name, row["desired"]))
+                # 只在所有包都已准备好后确认当前快照，按一次用户操作写入来源和目标槽位。
+                if validate:
+                    validate()
+                self.store.register_packages(states, sources)
+            except BaseException:
+                for name, slot in staged:
+                    self._remove(name, slot)
+                raise
+            for name, slot in obsolete:
+                self._remove(name, slot)
+            return results
+
+    @staticmethod
+    def _unpack(package, entries, target, manifest):
+        for entry in entries:
+            name = PurePosixPath(entry.filename)
+            path = (target / name).resolve()
+            if manifest.workers and (entry.filename != name.as_posix() + ("/" if entry.is_dir() else "")
+                                     or any(part.endswith((" ", ".")) or PureWindowsPath(part).is_reserved()
+                                            for part in name.parts)):
+                raise ValueError("组件包路径无效")
+            if ("\\" in entry.filename or ":" in entry.filename or name.is_absolute()
+                    or ".." in name.parts or not path.is_relative_to(target)):
+                raise ValueError("插件包含有越界路径")
+            if not entry.is_dir():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("xb") as output, package.open(entry) as source:
+                    copyfileobj(source, output)
 
     def configure(self, name, enabled):
         """保存 name 的 enabled 状态，传入 None 则排队卸载代码，私有数据保留。"""
@@ -389,6 +493,7 @@ class Plugins:
             path = self._candidate_root(name, slot)
             if path.is_dir():
                 rmtree(path)
+            self.store.forget_package(slot)
             if path.parent != self.legacy_root and path.parent.is_dir() and not any(path.parent.iterdir()):
                 path.parent.rmdir()
         except (OSError, ValueError) as error:
@@ -396,6 +501,14 @@ class Plugins:
 
     def status(self):
         result = []
+        sources = self.store.plugin_sources()
+        def origin(name, slot):
+            if not slot:
+                return None
+            if slot == PROJECT_SLOT:
+                return "builtin" if name == "market" else "project"
+            return sources[slot]["origin"] if slot in sources else "local"
+
         for row in self.store.plugin_rows():
             name, desired = row["id"], row["desired"]
             running = self.active.get(name)
@@ -411,6 +524,9 @@ class Plugins:
                 except (OSError, ValueError):
                     pass
             result.append({
+                "origin": origin(name, desired), "running_origin": origin(name, running.slot if running else None),
+                **({k: sources[desired][k] for k in ("min_app", "max_app")}
+                   if desired in sources and sources[desired]["origin"] == "official" else {}),
                 "id": name, "title": manifest.title if manifest and manifest.id == name else name,
                 "version": manifest.version if manifest else None, "installed": source == "zip" and desired is not None,
                 "source": source, "running_source": ("project" if running.slot == PROJECT_SLOT else "zip") if running else None,
@@ -432,7 +548,7 @@ class Plugins:
         pages, actions, tools, models, roles = [], [], [], [], []
         commands, placements, transcribers = [], [], []
         for name, plugin in self.active.items():
-            if plugin.manifest.frontend:
+            if plugin.manifest.frontend and name != "market":
                 frontend = quote(PurePosixPath(plugin.manifest.frontend).name)
                 pages.append({"id": name, "title": plugin.manifest.title, "requires": plugin.manifest.requires,
                               "url": f"/native/plugins/{name}/assets/{plugin.slot}/{frontend}"})

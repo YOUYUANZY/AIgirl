@@ -2,36 +2,17 @@
 
 [简体中文](../install.md)
 
-For chat, photos, and memory, the Windows x64 installer is the only file you need. Use the download links in the [latest release notes](https://github.com/YOUYUANZY/AIgirl/releases/latest). The installer and app currently use Simplified Chinese.
-
-| File | What's included | What to select |
-| --- | --- | --- |
-| `AIgirl-<version>-Setup.exe` | Desktop app, Python runtime, and ten standard plugins | Choose an empty folder. Eight plugins are selected by default. |
-| `presets-<version>.zip` | Preset editor and template engine | **预设** (Presets) |
-| `voice-<version>.zip` | Transcription, speech synthesis, and voice profiles | **语音** (Voice) |
-
-## Upgrading from 1.0.0
-
-1. Quit AIgirl and [back up your data](#backup-and-uninstall). Download `AIgirl-1.0.1-Setup.exe`.
-2. If you use Presets, keep your existing `presets-3.2.0.zip`. For Voice, get `voice-1.5.1.zip`. Put the ZIPs next to the new installer without renaming or extracting them.
-3. Run the installer, choose an empty folder, and select the plugins you want. Start the new version under the same Windows account to keep your companions, chats, and model settings.
-4. Plugins you installed from ZIPs inside the app take priority over bundled copies. Check the running versions in 插件 → 管理插件 (Plugins → Manage plugins). To update one, choose 安装或更新 (Install or update), select its ZIP, and restart AIgirl.
+Choose the Windows x64 installer with the built-in market from the [release page](https://github.com/YOUYUANZY/AIgirl/releases/latest). Install in an empty folder. Setup includes Python and may download WebView2. Start **AIgirl.exe**. This edition uses a separate data folder and skips previous installations.
 
 ## Install the app and add plugins
 
-Keep each optional ZIP next to the EXE with its original filename. Leave the ZIP compressed. The wizard checks the filename and SHA-256 digest of each selected package. Use the files linked in the release notes for your installer.
+Open **插件 → 发现** (Discover) to browse, select and confirm plugins. On first entry and on refresh, the host checks the latest immutable release in the [official plugin repository](https://github.com/YOUYUANZY/AIgirl-plugins/releases/latest). It verifies file sizes and SHA-256 digests. If refresh fails, the previous verified catalog remains available. The host validates every selected package before registering the group. Restart and check the running versions in **已安装** (Installed). **更新** lists compatible updates. Disabled plugins stay disabled. Installing packages and checking updates makes no model calls.
 
-To check a download yourself, run this command in PowerShell from your downloads folder. Substitute the filename you downloaded and compare the result with `SHA256SUMS.txt` on the release page.
+In **已安装 → 从本地 ZIP 安装**, select a single trusted ZIP. Extract the outer offline collection first. Plugins can execute code as the current user. Changing sources gives the new code access to the same plugin's data. Removing a package keeps its data and published media. Installed remains available when the market is disabled. Supply your own local voice models. See the [voice guide](voice/README.md).
 
-```powershell
-Get-FileHash .\AIgirl-1.0.1-Setup.exe -Algorithm SHA256
-```
+## Update the app
 
-If the wizard reports a missing or mismatched ZIP, download the matching file or clear the checkbox for that plugin. You can move the ZIPs after installation.
-
-The wizard downloads Microsoft WebView2 if it's missing. Launch **AIgirl.exe** from the folder you chose. The app includes Python for chat and transcription. Supply your own models for local speech. Voice includes sherpa-onnx. Only CosyVoice 3 and Qwen3-TTS need separate Python environments. See [Voice setup](voice/README.md).
-
-To install a plugin later, open **插件 → 管理插件 → 安装或更新** (Plugins → Manage plugins → Install or update), select the plugin ZIP, and restart AIgirl. If you downloaded `AIgirl-<version>-plugins.zip`, extract the collection first and select one of the ZIPs inside. Plugins can run code on your computer. Install only plugins you trust.
+In **设置 → 关于与更新**, check for updates, review compatibility and download. Save drafts and let active work finish before confirming a restart. Apply pending plugin changes first. The launcher checks and backs up business data under `updates/backups`, then verifies the candidate window and previously active plugins. Allow disk space and protect these private backups. Source builds cannot update themselves. To move from 1.0.x to 1.1.0, run the new installer once. Subsequent updates use the latest immutable release in the application repository.
 
 ## Start your first conversation
 
@@ -45,11 +26,11 @@ To install a plugin later, open **插件 → 管理插件 → 安装或更新** 
 Quit AIgirl completely. Paste this path into File Explorer and copy the entire folder to a safe location.
 
 ```text
-%LOCALAPPDATA%\AIgirl\storage\harness_host
+%LOCALAPPDATA%\AIgirl\storage\desktop
 ```
 
 The folder includes chats, settings, logs, plugin data, and local media. Copying just `host.sqlite3` leaves out files. Back up any external voice directories separately. Keep backups private because they may contain credentials and personal messages.
 
-Run `卸载 AIgirl.exe` in the installation folder to remove the application and the components installed by the wizard. The uninstaller keeps the data folder above. Reinstalling in another location under the same Windows account uses the same data. For source builds, see [the developer guide](development.md).
+Run `卸载 AIgirl.exe` in the installation folder to remove the application and its managed program versions. The uninstaller keeps the data folder above. Reinstalling in another location under the same Windows account uses the same data. For source builds, see [the developer guide](development.md).
 
 [Home](../../README.en.md) · [Model setup](models.md) · [Quick reference](../../QUICKSTART.txt)

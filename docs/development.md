@@ -71,6 +71,10 @@ if ($LASTEXITCODE -ne 0) { throw '桌面构建失败' }
 | 浏览器能聊天，桌面打不开 | 检查 WebView2 和 `runtime/harness-native/window-demo/logs/host.log`。 |
 | 安装插件后找不到按钮 | 重开当前实例，确认插件已启用，检查按钮需要的伴侣或消息是否已选中。 |
 
+## 验证插件分发
+
+从源码或独立宿主启动时，在「插件 → 已安装」查看源码、内置和 ZIP 的实际状态。已有 ZIP 优先于同 ID 源码。市场不会直接替换正在使用的项目源码。开发版按 `config.toml` 的 `distribution.development_version` 判断插件兼容性，本体在线更新关闭。市场从官方插件仓的最新不可变 Release 读取目录。离线时可直接安装受信任的本地 ZIP。使用内置市场还需要保留 `plugins/market`。详见[分发接口](../api/plugins.md#市场与本体更新)。
+
 ## 接下来可以做什么
 
 - [理解设计](architecture.md)讲解发送、插话、停止和数据保存的先后顺序。

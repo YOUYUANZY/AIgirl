@@ -1,0 +1,2 @@
+/plugins/market/** -text
+/plugins/market.lock.json -text

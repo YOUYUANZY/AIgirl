@@ -4,6 +4,7 @@ import { setupAppearance } from "./appearance.js";
 import { queryParams, runtimeRequests } from "./plugin-reads.js";
 import { setupRecording } from "./recording.js";
 import { setupSettings } from "./settings.js";
+import { setupDistribution, sourceLabel } from "./market.js";
 
 const byId = (id) => document.getElementById(id);
 const state = { session: null, sessions: [], view: "chat", extensions: null, frame: null,
@@ -15,6 +16,8 @@ const pageStates = new Map();
 const pluginDownloads = new Map();
 const operationKey = () => crypto.randomUUID().replaceAll("-", "");
 let activeVoice = null;
+// 试运行首屏先渲染。宿主确认切换前冻结写入，期间暂存显示回执。
+let trialReceipts = window.harnessUpdateTrial ? [] : null;
 
 function createElement(tag, text, className) {
   const result = document.createElement(tag);
@@ -50,6 +53,7 @@ async function runWithErrorFeedback(action) {
 
 async function api(path, { method = "GET", body, source, withCursor = false, operationId, requestNumber = 1 } = {}) {
   const headers = {};
+  if (path === "/updates/ready" && window.harnessUpdateTrial) headers["X-Update-Session"] = window.harnessUpdateTrial;
   if (source) {
     headers["X-Operation-ID"] = operationId ?? crypto.randomUUID();
     headers["X-Operation-Request"] = String(requestNumber);
@@ -66,6 +70,8 @@ async function api(path, { method = "GET", body, source, withCursor = false, ope
     const error = new Error(data.operation_id ? detail + " · " + data.operation_id : detail);
     error.operationId = data.operation_id;
     error.code = data.code;
+    error.detail = detail;
+    error.confirmation = data.confirmation;
     error.httpStatus = response.status;
     throw error;
   }
@@ -74,6 +80,10 @@ async function api(path, { method = "GET", body, source, withCursor = false, ope
 
 /** 将已发生的渲染或播放终态关联到 operation，失败不影响界面操作。 */
 function desktopEvent(operation, name, item) {
+  if (trialReceipts) {
+    trialReceipts.push({operation, name, item});
+    return;
+  }
   fetch("/native/operations/" + operation + "/desktop-events", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -99,6 +109,7 @@ sidebar.addEventListener("click", event => {
 }, true);
 
 function navigate(view, title, nav) {
+  if (state.view === "plugins" && view !== "plugins") distribution.closeMarket();
   if (view === "chat") sidebarReturn = null;
   closePanels();
   activeVoice?.pause();
@@ -915,24 +926,30 @@ async function refreshTurnPolicy() {
   clear.hidden = policy.status === "base";
 }
 
-function showPluginTab(manage) {
-  byId("catalog").hidden = manage;
-  byId("plugin-management").hidden = !manage;
-  byId("catalog-tab").setAttribute("aria-pressed", String(!manage));
-  byId("manage-tab").setAttribute("aria-pressed", String(manage));
+function showPluginTab(tab) {
+  for (const button of byId("plugins-view").querySelectorAll(".switch-group button")) {
+    button.setAttribute("aria-pressed", String(button === tab));
+  }
+  byId("catalog").hidden = tab.id !== "catalog-tab";
+  byId("plugin-management").hidden = tab.id !== "manage-tab";
+  if (tab.id === "discover-tab" || tab.id === "updates-tab") {
+    distribution.openMarket(tab.id === "updates-tab" ? "updates" : "discover");
+  } else {
+    distribution.closeMarket();
+    if (tab.id === "manage-tab") runWithErrorFeedback(refreshPlugins);
+  }
 }
 
 function plugins() {
   navigate("plugins", "插件", byId("plugins-tab"));
-  showPluginTab(false);
+  showPluginTab(byId("catalog-tab"));
   renderPlacements(byId("settings-extensions"), "settings.entries");
 }
 
-byId("catalog-tab").onclick = () => showPluginTab(false);
-byId("manage-tab").onclick = () => {
-  showPluginTab(true);
-  runWithErrorFeedback(refreshPlugins);
-};
+for (const button of byId("plugins-view").querySelectorAll(".switch-group button")) {
+  button.onclick = () => showPluginTab(button);
+}
+byId("discover-first").onclick = () => byId("discover-tab").click();
 
 async function showPluginChange(message, result) {
   feedback(message, false, result.operation_id);
@@ -945,18 +962,17 @@ async function refreshPlugins() {
   const plugins = await api("/plugins");
   list.replaceChildren();
   if (!plugins.length) list.append(createElement("p", "暂无插件。", "empty"));
-  const sourceLabel = source => source === "project" ? "项目源码" : "本地 ZIP";
   for (const plugin of plugins) {
     const card = createElement("article", undefined, "entry");
-    const configured = plugin.source === "project" || plugin.installed;
+    const configured = plugin.origin === "builtin" || plugin.source === "project" || plugin.installed;
     const stored = configured ? (plugin.enabled ? "已启用" : "已停用") : "已排队卸载";
     const running = plugin.running_version ? "运行中 " + plugin.running_version : "未运行";
-    const runningSource = plugin.running_source && plugin.running_source !== plugin.source
-      ? "（" + sourceLabel(plugin.running_source) + "）" : "";
+    const runningSource = configured && plugin.running_origin && plugin.running_origin !== plugin.origin
+      ? "（" + sourceLabel(plugin.running_origin) + "）" : "";
     card.append(createElement("h3", plugin.title + (plugin.version ? " · " + plugin.version : "")));
-    card.append(createElement("p", sourceLabel(plugin.source) + " · 保存配置 " + stored + " · " + running
+    card.append(createElement("p", sourceLabel(plugin.origin ?? plugin.running_origin) + " · " + stored + " · " + running
       + runningSource + (plugin.pending_restart ? " · 等待重启" : "")));
-    if (plugin.failure) card.append(createElement("p", plugin.failure));
+    if (plugin.failure) card.append(createElement("p", plugin.failure, "plugin-failure"));
     if (state.frontErrors.has(plugin.id)) card.append(createElement("p", state.frontErrors.get(plugin.id)));
     if (configured) {
       const endpoint = "/plugins/" + encodeURIComponent(plugin.id);
@@ -967,9 +983,9 @@ async function refreshPlugins() {
         await showPluginChange("已安排" + (plugin.enabled ? "停用" : "启用") +
           "「" + plugin.title + "」。关闭并重新打开桌面后生效。", result);
       }));
-      if (plugin.installed) {
-        actions.append(createButton("卸载 ZIP", async () => {
-          if (!window.confirm("卸载 " + plugin.title + " 的 ZIP 代码？若项目内有同 ID 源码，重开后将加载源码。已发布历史和插件私有数据会保留。")) return;
+      if (plugin.installed && plugin.origin !== "builtin") {
+        actions.append(createButton("卸载", async () => {
+          if (!window.confirm("卸载「" + plugin.title + "」的插件代码？已发消息、媒体、账本和插件私有数据会保留。同 ID 插件可读取保留的数据。若有同 ID 项目源码，重启后将加载源码。")) return;
           const result = await api(endpoint, { method: "DELETE", source: "native_desktop.plugin_uninstall" });
           await showPluginChange("已安排卸载「" + plugin.title + "」的 ZIP。关闭并重新打开桌面后生效。", result);
         }));
@@ -1525,7 +1541,8 @@ byId("chat-tab").addEventListener("click", () => runWithErrorFeedback(goBack));
 byId("plugins-tab").addEventListener("click", () => runWithErrorFeedback(plugins));
 const avatars = setupAvatars({api, state, initial});
 const appearance = setupAppearance({api, state, avatars, initial, feedback});
-const loadSettings = setupSettings({api, feedback, runWithErrorFeedback, applyPacing: settings => {
+const distribution = setupDistribution({api, state, appearance, feedback, refreshPlugins, operationKey});
+const loadSettings = setupSettings({api, feedback, runWithErrorFeedback, loadAbout: distribution.loadAbout, applyPacing: settings => {
   const changed = state.extensions.split_chat_lines !== settings.split_lines;
   state.extensions.split_chat_lines = settings.split_lines;
   if (changed && state.view === "chat" && state.chat) runWithErrorFeedback(() => chat());
@@ -1781,7 +1798,16 @@ byId("install").addEventListener("submit", (event) => {
     feedback("正在检查并保存插件包 " + file.name + "…");
     const body = new FormData();
     body.append("package", file);
-    const result = await api("/plugins", { method: "POST", source: "native_desktop.plugin_install", body });
+    const submit = () => api("/plugins", { method: "POST", source: "native_desktop.plugin_install", body });
+    let result;
+    try {
+      result = await submit();
+    } catch (error) {
+      if (error.code !== "source_change" || !error.confirmation) throw error;
+      if (!window.confirm(error.detail + "\n确认使用「" + file.name + "」替换？")) return feedback("已取消替换，原插件保持不变。");
+      body.set("confirmation", error.confirmation);
+      result = await submit();
+    }
     byId("install").reset();
     await showPluginChange("插件包已保存 · " + result.id + " " + result.version +
       "。关闭并重新打开桌面后生效，启用状态见插件列表。", result);
@@ -1798,6 +1824,7 @@ function renderModelStatus(status) {
 }
 
 runWithErrorFeedback(async () => {
+  if (window.harnessUpdateTrial) document.body.inert = true;
   state.extensions = await api("/status");
   const pollInterval = state.extensions.reply_poll_interval_ms;
   if (pollInterval !== undefined) window.setInterval(checkTimeline, pollInterval);
@@ -1808,6 +1835,8 @@ runWithErrorFeedback(async () => {
     byId("role").append(option);
   }
   setupPages(state.extensions.pages, api, visitPage);
+  byId("discover-tab").hidden = byId("updates-tab").hidden = !state.extensions.market_url;
+  byId("discover-first").hidden = !state.extensions.market_url || Boolean(state.extensions.pages.length);
   if (operationPage()) byId("operations-tab").textContent = "基础记录";
   const presets = state.extensions.pages.find(page => page.id === "presets");
   if (presets) {
@@ -1817,4 +1846,16 @@ runWithErrorFeedback(async () => {
   void avatars.load();
   await Promise.all([appearance.load(), refreshSessions()]);
   await chat();
+  if (window.harnessUpdateTrial) {
+    try {
+      const result = await api("/updates/ready", {method: "POST", source: "native_desktop.update_ready"});
+      if (!result.ready) throw new Error("未能确认新版本");
+      const receipts = trialReceipts;
+      trialReceipts = null;
+      for (const {operation, name, item} of receipts) desktopEvent(operation, name, item);
+      document.body.inert = false;
+    } catch (error) {
+      feedback("更新验证失败，等待程序恢复。" + error.message, true, error.operationId);
+    }
+  }
 });

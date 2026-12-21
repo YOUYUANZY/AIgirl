@@ -35,6 +35,7 @@ from .native_models import NativeChatModel
 from .models import CompatibleChatFactory, ReasoningChatOpenAI, apply_delivery_choice, describe_model, reported_model_cost
 from .native_settings import ChatPrompt, PacingSettings, SidebarSettings, TranscriptionSettings
 from .reasoning import effective_reasoning, is_reasoning_block, reasoning_diagnostic
+from .distribution import Distribution
 from .plugins import Plugins
 from .sdk import Context, GENERATION_FIELDS, MEDIA_TYPES, Model, PluginPaths, Role, VisionInput
 from .store import Store, encode
@@ -129,7 +130,9 @@ class Host:
         self._cancellation_lock = RLock()
         self._cancel_events = {}
         self._closing = Event()
-        self.plugins = Plugins(root, self.store, self._plugin_failed, self.event, project_plugins=project_plugins)
+        self.distribution = Distribution(config_root or Path(__file__).resolve().parents[1], self.root)
+        self.plugins = Plugins(root, self.store, self._plugin_failed, self.event,
+                               distribution=self.distribution, project_plugins=project_plugins)
         self.models = ModelCatalog(root / "model-config" / "config.toml", config_root or root, self.model,
                                    self.plugins, fake=fake, startup=startup_model, anthropic_limit=anthropic_limit)
         self.model_test_max_output_tokens = model_test_max_output_tokens

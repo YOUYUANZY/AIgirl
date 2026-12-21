@@ -2,7 +2,7 @@
 
 [简体中文](../models.md)
 
-[Installation](install.md) · [Model manager](plugins/model_manager.md) · [Voice setup](voice/README.md)
+[Installation](install.md) · [Model manager](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/model_manager.md) · [Voice setup](voice/README.md)
 
 For text chat, set up one model under **设置 → 默认模型** (Settings → Default model). To turn conversations into journal entries, use the same model or choose a separate one in Model Manager. The model that organizes memory needs to support tool calls. Select transcription and speech synthesis separately in the [Voice plugin](#voice-models).
 
@@ -39,7 +39,7 @@ Existing connections, model registrations, and assignments stay in place. Gemini
 | Interrupt a reply, send multiple bubbles, or use plugin tools | Select a model that supports tool calls, can read the results, and can continue the conversation. Enable **模型支持工具调用（即时聊天）**. |
 | Share photos | In Model manager, enable image input for the connection and model. You can attach images to a message or enable the image-reading tool so the model can inspect them on demand. |
 | Adjust reasoning effort | Under **模型管理 → 模型**, register the model's reasoning mode and supported levels. Leave levels blank for an on/off switch. Kimi K3, GLM-5.3, and Gemini 3 always reason. **未知** (Unknown) keeps the provider's defaults. |
-| Turn past conversations into journal entries | Under **模型管理 → 用途**, choose a model that supports tool calls for **记忆整理** (Memory organization) and click **保存选择**. Enable memory for the companion under **插件 → 记忆 → 记忆设置 → 运行设置**. Choose one day under **手动整理** or [process several days](plugins/memory.md) under **历史整理**. Manual writing, editing, and search need no model. |
+| Turn past conversations into journal entries | Under **模型管理 → 用途**, choose a model that supports tool calls for **记忆整理** (Memory organization) and click **保存选择**. Enable memory for the companion under **插件 → 记忆 → 记忆设置 → 运行设置**. Choose one day under **手动整理** or [process several days](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/memory.md) under **历史整理**. Manual writing, editing, and search need no model. |
 
 Chat and memory can use different providers. The memory provider may receive this companion's conversations and saved notes. The organizer uses the model's registered **默认强度** (default reasoning effort). The **思考强度** selection in chat applies only to chat.
 
@@ -55,7 +55,7 @@ Within a turn, AIgirl matches each tool result to its call and returns any requi
 
 - **检查连接**, **测试连通**, and **获取模型** each make one catalog request and zero inference calls. Native Gemini and Claude return only the first page in AIgirl. Use **模型 → 登记模型** to register an ID manually if the catalog is unavailable or incomplete. A successful listing confirms access to the catalog only.
 - Under **模型管理 → 模型**, click **推理测试…** (Test inference) to review the plan. After confirmation, AIgirl makes at most one call, which may incur a charge. It sends only “请只回复 OK。” (Reply only with OK), with no tools or chat history. The bundled test limit is 64 output tokens or the model's limit if lower. An empty reply can mean that reasoning consumed the entire allowance.
-- To try memory organization, select a day with a few messages under **手动整理** (Organize manually). Check the model and step limit before submitting. A successful run saves the result to the memory library. Chat and memory tasks can each involve multiple calls. See [Usage](plugins/usage.md).
+- To try memory organization, select a day with a few messages under **手动整理** (Organize manually). Check the model and step limit before submitting. A successful run saves the result to the memory library. Chat and memory tasks can each involve multiple calls. See [Usage](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/usage.md).
 - **Claude** requires an output limit. When the registration leaves it blank, chat and memory use `anthropic_max_output_tokens` under `[harness_host]` in `config.toml`. The bundled value is 4096. If your older configuration lacks this setting, enter a limit in the model registration.
 - **Qwen** on Model Studio uses `max_tokens` for older models. This may cap only the visible answer, with reasoning counted separately. Newer models such as `qwen4-max` use `max_completion_tokens` for the combined output. Some open models [require streaming for reasoning](https://help.aliyun.com/en/model-studio/deep-thinking). Choose one that supports non-streaming reasoning or lets you turn it off.
 

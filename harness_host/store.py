@@ -113,6 +113,11 @@ CREATE TABLE IF NOT EXISTS plugins (
     id TEXT PRIMARY KEY, desired TEXT, previous TEXT, enabled INTEGER NOT NULL,
     failure TEXT
 );
+CREATE TABLE IF NOT EXISTS plugin_sources (
+    slot TEXT PRIMARY KEY, owner TEXT NOT NULL, operation TEXT NOT NULL,
+    origin TEXT NOT NULL CHECK(origin IN ('local','official')),
+    sha256 TEXT NOT NULL, tree_digest TEXT NOT NULL, min_app TEXT, max_app TEXT
+);
 CREATE TABLE IF NOT EXISTS plugin_data (
     owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(owner, key)
 );
@@ -809,6 +814,20 @@ class Store:
         with self.transaction() as db:
             db.execute("INSERT OR REPLACE INTO plugins(id,desired,previous,enabled,failure) VALUES(?,?,?,?,?)",
                        (identifier, desired, previous, enabled, failure))
+
+    def plugin_sources(self):
+        with self.transaction() as db:
+            return {row["slot"]: dict(row) for row in db.execute("SELECT * FROM plugin_sources")}
+
+    def register_packages(self, states, sources):
+        with self.transaction(write=True) as db:
+            db.executemany("INSERT OR REPLACE INTO plugins(id,desired,previous,enabled) VALUES(?,?,?,?)", states)
+            db.executemany("INSERT INTO plugin_sources(slot,owner,operation,origin,sha256,tree_digest,min_app,max_app)"
+                           " VALUES(?,?,?,?,?,?,?,?)", sources)
+
+    def forget_package(self, slot):
+        with self.transaction() as db:
+            db.execute("DELETE FROM plugin_sources WHERE slot=?", (slot,))
 
     def private_get(self, owner, key):
         with self.transaction() as db:

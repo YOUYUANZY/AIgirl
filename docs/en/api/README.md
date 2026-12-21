@@ -90,7 +90,7 @@ Here, `时间线不存在` means “The timeline does not exist.” Branch on th
 | `message_quote`, `image_libraries`, `transcribers` | Current quoting capability, image libraries, and transcription providers. Each transcriber has an `id` and a `title`. External services also expose `upload_target` (destination) and `upload_allowed` (persistent permission). |
 | `photo_max_bytes`, `recording_max_bytes` | Maximum bytes per photo and per recording. Both limits are currently 8 MiB. |
 
-See [Manage sessions](chat.md#manage-sessions) to create, rename, or permanently delete a companion. [Plugin management](plugins.md#installation-and-activation) explains how installed packages, running versions, and restarts interact. For Python plugins and UI extensions, see the [plugin SDK](../sdk/README.md).
+See [Manage sessions](chat.md#manage-sessions) to create, rename, or permanently delete a companion. [Plugin management](plugins.md#installation-and-activation) explains how installed packages, running versions, and restarts interact. For release verification, downloads and trial restarts, see [Marketplace and desktop updates](plugins.md#marketplace-and-desktop-updates). For Python plugins and UI extensions, see the [plugin SDK](../sdk/README.md).
 
 ## Common tasks
 

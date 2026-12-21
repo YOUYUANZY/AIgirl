@@ -1,4 +1,4 @@
-export function setupSettings({api, feedback, runWithErrorFeedback, refreshModel, applyPacing}) {
+export function setupSettings({api, feedback, runWithErrorFeedback, refreshModel, applyPacing, loadAbout}) {
   const el = id => document.getElementById(id);
   const modelForm = el("basic-model-form");
   const promptForm = el("chat-prompt-form");
@@ -17,6 +17,7 @@ export function setupSettings({api, feedback, runWithErrorFeedback, refreshModel
     }
     content.scrollTop = 0;
     if (section === "appearance") content.querySelector(".appearance-scroll").scrollTop = 0;
+    if (section === "about") void loadAbout();
   }
   sections.forEach((button, index) => {
     button.addEventListener("click", () => showSection(button.dataset.section));

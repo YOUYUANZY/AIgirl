@@ -1,6 +1,0 @@
-[selection]
-count = 3
-order = ["less", "match", "rotation"]
-word_weight = 8
-pair_weight = 1
-vision = "auto"

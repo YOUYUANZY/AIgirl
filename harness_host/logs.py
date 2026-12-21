@@ -90,6 +90,7 @@ NATIVE_TYPES = {
     "dispose_failed": ("plugin.dispose_failed", "ERROR", ()),
     "cleanup_failed": ("plugin.cleanup_failed", "ERROR", ()),
     "activation_rolled_back": ("plugin.activation_rolled_back", "WARN", ("version",)),
+    "distribution_stage": ("plugin.distribution_stage", "INFO", ("stage", "id", "version", "revision")),
     "listener_failed": ("plugin.listener_failed", "ERROR", ()),
     "transform_failed": ("plugin.transform_failed", "ERROR", ()),
     "command_invoked": ("plugin.command_invoked", "INFO", ("command", "scope")),

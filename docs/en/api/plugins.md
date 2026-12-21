@@ -17,6 +17,8 @@
   "version": "1.1.1",
   "installed": false,
   "source": "project",
+  "origin": "project",
+  "running_origin": "project",
   "running_source": "project",
   "enabled": true,
   "running_version": "1.1.1",
@@ -53,6 +55,25 @@ A damaged ZIP, an invalid manifest, a Python component targeting an incompatible
 | `DELETE /native/plugins/{name}` | Queue the ZIP for removal. The response sets `enabled` to `null`. If the project still contains a source plugin with the same ID, the host discovers it on restart. |
 
 Both endpoints return 200 with `operation_id`, `id`, `enabled`, and `restart_required`. Changes take effect on restart. A missing target returns 404. Attempting to uninstall a source-only plugin returns 409 `project_plugin`.
+
+The built-in `market` plugin can be disabled but cannot be replaced or removed. `origin` and `running_origin` distinguish `builtin`, `project`, `official` and `local` (or `null` if absent). Official selections expose `min_app` (inclusive) and `max_app` (exclusive or null). Replacing an official package with a local one returns 409 `source_change` and a `confirmation` value. Ask the user first, then resend the same bytes with this form field under a new operation ID. Plugins with the same ID share private data.
+
+## Marketplace and desktop updates
+
+The following endpoints are under `/native`. They do not call a model. `GET /native/status` includes `market_url` (null when inactive), `app_version`, `build_kind` (`development` or `release`), `platform` and `managed`. Only managed instances support application updates. Write requests use the standard operation headers.
+
+| Endpoint | Request and result |
+| --- | --- |
+| `GET /market` | Cached snapshot with `revision`, `checked_at`, `warning`, and `items`. An empty cache has revision 0. Each item includes ID, version, size in bytes, SHA-256, token, source URL, requirements, running and installed versions, origin, enabled and restart state, action and reason. Actions are `install`, `update`, `installed`, or `blocked`. `release_revision` identifies the original catalog release containing the ZIP. |
+| `POST /market/refresh` | No body. Check the latest immutable release in the official plugin repository, verify the size and SHA-256 of `catalog.v1.json`, and return the cached snapshot with `operation_id`. A failed refresh preserves the previous cache. |
+| `POST /market/install` | Send `revision`, `confirmed:true` and 1–64 distinct `items`, each containing only `id`, `version`, `sha256`, `token` from the snapshot. Returns `operation_id` and `installed`. The host checks the original release for each `release_revision` and verifies every package before atomic registration. Activation is per plugin after restart. |
+| `GET /distribution/progress/{operation_id}` | Downloaded bytes in `received` and `total` (null when unknown). Use `POST /native/operations/{operation_id}/cancel` before commit to request cancellation. |
+| `GET /updates` · `POST /updates/check` | Read local state or check the application repository’s latest immutable release and verify `app.v1.json` and the update package metadata. No body. Returns `managed`, `version`, `latest`, `revision`, `changes`, `bytes`, `ready`, `blockers` and `message`. |
+| `POST /updates/download` | Send `revision`, `version`, `confirmed:true` to stage the verified full package and return update state. |
+| `POST /updates/restart` | Send `version`, `confirmed:true`. Returns `restarting:true`, `version`, `operation_id`. The launcher backs up data and tries the new version after exit. A failed trial restores the previous application. |
+| `POST /updates/ready` | Internal trial window only. Send `X-Update-Session` after initial rendering. Returns `ready:true`, 403 for a wrong session, or 409 for an absent or rejected trial. |
+
+409 indicates a disabled market, changed selection, modified package, replay, incompatible version, busy host or unmanaged update. Refresh and recheck the reason before retrying. During a switch, writes other than trial confirmation return 409. Other failures include 400 for disallowed sources, 413 for size, 422 for invalid manifests or packages and 502 for network failures. Online distribution requires a published GitHub release marked `immutable:true`. Drafts and prereleases are rejected. Local ZIP management works independently of the market.
 
 ## Read pages
 

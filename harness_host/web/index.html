@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/native/ui/theme.css">
   <script src="/native/ui/theme.js"></script>
   <link rel="stylesheet" href="/native/ui/style.css">
+  <link rel="stylesheet" href="/native/ui/market.css">
   <link rel="stylesheet" href="/native/ui/appearance.css">
   <script src="/native/ui/app.js" type="module"></script>
   <link rel="stylesheet" href="/native/ui/expand-field.css">
@@ -154,6 +155,7 @@
         <button type="button" data-section="pacing" aria-controls="chat-pacing-form" aria-pressed="false"><i class="icon audio-lines"></i>聊天节奏</button>
         <button type="button" data-section="model" aria-controls="basic-model-form" aria-pressed="false"><i class="icon boxes"></i>默认模型</button>
         <button type="button" data-section="prompt" aria-controls="chat-prompt-form" aria-pressed="false"><i class="icon notebook-pen"></i>系统提示词</button>
+        <button type="button" data-section="about" aria-controls="settings-about" aria-pressed="false"><i class="icon orbit"></i>关于与更新</button>
       </nav>
       <div id="settings-feedback"></div>
       <div class="settings-content">
@@ -316,6 +318,28 @@
             </div>
           </fieldset>
         </form>
+        <section id="settings-about" class="settings-section" hidden>
+          <h1>关于与更新</h1>
+          <p>内置市场随应用一起更新。其他官方插件在「插件 → 更新」单独管理。</p>
+          <div class="release-info">
+            <h2>AIgirl <span id="app-version"></span></h2>
+            <p id="update-message" role="status"></p>
+            <section id="update-offer" hidden>
+              <h3 id="update-target"></h3>
+              <p id="update-changes"></p>
+              <ul id="update-blockers"></ul>
+            </section>
+            <div class="settings-actions">
+              <button id="update-check" hidden>检查更新</button>
+              <button id="update-download" class="primary-setting" hidden>下载更新</button>
+              <button id="update-restart" class="primary-setting" hidden>重启并更新</button>
+            </div>
+            <div id="update-progress" class="download-progress" hidden>
+              <progress aria-label="应用下载进度"></progress><span role="status"></span><button>取消下载</button>
+            </div>
+          </div>
+          <p id="update-notice" hidden>检查和下载会访问官方发布仓库，不调用模型。更新前请保存所有草稿。</p>
+        </section>
       </div>
     </section>
     <section id="plugins-view" class="view padded" hidden>
@@ -323,7 +347,9 @@
         <header class="plugin-bar">
           <div class="switch-group">
             <button id="catalog-tab" aria-pressed="true">插件页面</button>
-            <button id="manage-tab" aria-pressed="false">管理插件</button>
+            <button id="manage-tab" aria-pressed="false">已安装</button>
+            <button id="discover-tab" aria-pressed="false" hidden>发现</button>
+            <button id="updates-tab" aria-pressed="false" hidden>更新</button>
           </div>
           <button id="operations-tab">操作记录</button>
         </header>
@@ -331,23 +357,48 @@
           <p class="hint">点图钉，把常用页面放到侧栏。所有伴侣共用。</p>
           <p id="pin-error" role="status"></p>
           <button id="reload-pins" hidden>重新读取</button>
+          <button id="discover-first" hidden>发现官方插件</button>
           <div id="pages"></div>
         </section>
         <section id="plugin-management" hidden>
           <form id="install" class="install">
-            <label for="package">本地插件 ZIP</label>
-            <input id="package" type="file" accept=".zip,application/zip" required>
-            <button type="submit">安装或更新</button>
+            <details>
+              <summary>从本地 ZIP 安装</summary>
+              <p class="hint">插件可以用你的 Windows 账户权限运行代码。请确认包的来源。</p>
+              <div>
+                <input id="package" aria-label="本地插件 ZIP" type="file" accept=".zip,application/zip" required>
+                <button type="submit">安装或更新</button>
+              </div>
+            </details>
           </form>
-          <p class="hint">启动时自动加载项目 plugins/ 目录中的插件。请使用信任的插件。安装、启停和卸载在重新打开桌面后生效。</p>
+          <p class="hint">安装、启停和卸载在重新打开应用后生效。停用市场仍可在这里管理插件。</p>
           <div id="plugins"></div>
           <div id="settings-extensions"></div>
+        </section>
+        <section id="market" hidden>
+          <header><span id="market-checked" role="status"></span><button id="market-refresh">刷新目录</button></header>
+          <p id="market-warning" role="status"></p>
+          <div id="market-progress" class="download-progress" hidden>
+            <progress aria-label="插件下载进度"></progress><span role="status"></span><button>取消下载</button>
+          </div>
+          <p id="market-loading" role="status"></p>
+          <iframe id="market-frame" title="官方插件市场" sandbox="allow-scripts" hidden></iframe>
         </section>
       </div>
     </section>
     <section id="operations-view" class="view padded" hidden><div id="operations"></div></section>
     <section id="page-view" class="view" hidden></section>
   </main>
+<dialog id="market-confirm" aria-labelledby="market-confirm-title">
+  <h2 id="market-confirm-title">确认安装官方插件</h2>
+  <p id="market-total"></p>
+  <ul id="market-selection"></ul>
+  <p>插件能以你的 Windows 账户权限运行代码，并读取同 ID 插件保留的数据。全部通过校验后一起保存，重启后生效。</p>
+  <form method="dialog" class="settings-actions">
+    <button value="cancel" autofocus>取消</button>
+    <button value="install" class="primary-setting">下载并安装</button>
+  </form>
+</dialog>
 <dialog id="history-location" aria-label="原消息及附近记录"><button id="history-latest" type="button">回到最新消息</button><div id="history-neighbors"></div></dialog>
 <dialog id="image-dialog" aria-label="表情"><button id="close-image-dialog" type="button">返回聊天</button><div id="image-frame"></div></dialog>
 </body>

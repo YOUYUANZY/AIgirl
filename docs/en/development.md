@@ -73,6 +73,10 @@ The first build downloads the Rust dependencies. This executable loads the UI, h
 | Chat works in the browser but the desktop app won't open | Check WebView2 and `runtime/harness-native/window-demo/logs/host.log`. |
 | A plugin button is missing | Restart this instance, verify that the plugin is enabled, and select a companion or message if the action requires one. |
 
+## Test plugin distribution
+
+Open **插件 → 已安装** (Plugins → Installed) to check the actual origin and running version. An installed ZIP takes precedence over project source with the same ID. The marketplace leaves active project source alone. Source builds use `distribution.development_version` in `config.toml` for plugin compatibility checks. Desktop self-update requires an installed release. Keep `plugins/market` for the built-in catalog. The marketplace fetches the catalog from the latest immutable release in the official plugin repository. You can install trusted local ZIPs offline. See the [distribution API](api/plugins.md#marketplace-and-desktop-updates).
+
 ## Where to go next
 
 - [Architecture](architecture.md) explains when the host stores messages and how it handles interruptions and cancellation.

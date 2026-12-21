@@ -1,28 +1,24 @@
-AIgirl v1.0.1 · Windows x64
+AIgirl v1.1.0 · Windows x64
 
 First launch
 
-1. Choose an empty folder in the installer. Eight plugins are selected by default. Change the selection as needed. If WebView2 is missing, the installer downloads it from Microsoft.
+1. Choose an empty folder in the installer. Setup includes AIgirl, the runtime and the plugin market. If WebView2 is missing, the installer downloads it from Microsoft.
 2. Open AIgirl.exe in the installation folder. In the sidebar, open 设置 → 默认模型 (Settings → Default model). Clear the API base URL field to select a provider or enter your own address. Enter your API key and model ID, then save.
 3. Create a companion under 我的伴侣 (My companions). Press Ctrl+Enter to send a message. Your model provider receives the content you send and may charge for requests.
 
-The new chat, memory, and voice integrations are experimental. Try sending a short text message first. Interactive chat and memory organization both need a model that supports tool calls.
+The chat, memory, and voice integrations added in 1.0.1 are experimental. Try sending a short text message first. Interactive chat and memory organization both need a model that supports tool calls.
 
-Optional downloads
+Plugins
 
-Place the ZIPs you need next to the installer before running it. Keep the original filenames and leave them compressed. You can move them after installation. To add a ZIP later, open 插件 → 管理插件 (Plugins → Manage plugins), select the file, and restart the app.
+In 插件 → 发现 (Plugins → Discover), select a plugin and check its source and version before installing. Restart AIgirl to apply changes. The app reads the catalog from the latest immutable release in the official plugin repository and verifies file sizes and SHA-256 digests. If the official source is unavailable, open 插件 → 已安装 (Plugins → Installed) to install a trusted ZIP. Unpack offline collections first and select one ZIP at a time. Plugins can run code on this computer.
+Voice includes sherpa-onnx. Supply your own local models. Presets is a separate AGPL-3.0 component. See the individual plugin guides for details.
 
-- presets-3.2.0.zip provides the preset editor, templates, and turn orchestration. This separate AGPL-3.0 component includes its engine and source.
-- voice-1.5.1.zip provides transcription, speech synthesis and voice profiles. The plugin includes sherpa-onnx. Supply your own local models and configure a separate Python environment for CosyVoice or Qwen3-TTS. Only clone voices from recordings you have permission to use. Cloud transcription uploads your recording. Choose 仅这一次 (Just once) or 始终允许 (Always allow). The latter applies to all companions using that service. Cloud synthesis sends the text and voice settings. Both services may incur charges. See https://github.com/YOUYUANZY/AIgirl/blob/main/docs/en/voice/README.md
+Data and updates
 
-Plugins and data
+AIgirl stores your chats, model settings, plugins and media in %LOCALAPPDATA%\AIgirl\storage\desktop for the current Windows account. Data from older editions stays in place. Quit AIgirl before backing up the entire folder and any external resources.
+To move from 1.0.x, run the new installer once. For later releases, check for app updates under 设置 → 关于与更新 (Settings → About and updates). Save drafts and wait for active tasks to finish before restarting. You can also download a full installer from https://github.com/YOUYUANZY/AIgirl/releases/latest and choose an empty folder.
+To uninstall, quit the app and run 卸载 AIgirl.exe in the installation folder. Your personal data stays on disk.
 
-The installer includes Model manager, Memory, Chat history, Quote reply, Real time, Stickers, Skills, Tool manager, Usage, and Logs. You can disable plugins in Manage plugins. Changes take effect after restarting the app. Only install plugins you trust.
-
-AIgirl stores chats, model configuration, plugin data, and the WebView2 profile under %LOCALAPPDATA%\AIgirl\storage\harness_host for the current Windows user. Quit AIgirl before backing up the entire folder. To uninstall, quit the app and run 卸载 AIgirl.exe in the installation folder. This keeps your personal data.
-
-Updates and licenses
-
-To update from 1.0.1, quit AIgirl and back up your data. Download the installer from https://github.com/YOUYUANZY/AIgirl/releases/latest and choose an empty folder. The same Windows account keeps your chats and settings.
+Licenses
 
 AIgirl's own code uses the MIT License. See app\THIRD_PARTY.txt and app\python for third-party licenses and app\harness_host\web\NOTICE.txt for interface asset credits.

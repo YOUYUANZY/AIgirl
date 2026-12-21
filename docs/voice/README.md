@@ -2,7 +2,7 @@
 
 [English](../en/voice/README.md)
 
-把配套的 `voice-版本号.zip` 与安装程序放在同一文件夹，保留原文件名，安装时勾选「语音」。也可以在「插件 → 管理插件 → 安装或更新」选择 ZIP 后重启。升级时请一并更新 AIgirl 和语音插件。
+在「插件 → 发现」安装语音，或在「已安装」选择本地语音 ZIP。校验并安装后重启。
 
 **AIgirl 1.0.1 新增的语音模型和云服务适配仍处于实验阶段。** 原有的 SenseVoiceSmall 转写和 CosyVoice 3 合成可以继续用。试用新模型时，建议先录一句短话检查转写，或生成一段试听再应用给伴侣。
 
@@ -19,7 +19,7 @@
 
 ## 放置本地资源
 
-Windows 安装版在文件资源管理器地址栏输入 `%LOCALAPPDATA%\AIgirl\storage\harness_host\plugin_files\voice\data\resources`。项目默认资源根为 `storage/harness_host/plugin_files/voice/data/resources/`。更换数据根时，使用该实例的 `<数据根>/plugin_files/voice/data/resources/`。按需要创建目录，解压模型包后保持每个模型内部的文件结构。使用可信来源提供的模型、配置和源码。
+Windows 安装版在文件资源管理器地址栏输入 `%LOCALAPPDATA%\AIgirl\storage\desktop\plugin_files\voice\data\resources`。项目默认资源根为 `storage/harness_host/plugin_files/voice/data/resources/`。更换数据根时，使用该实例的 `<数据根>/plugin_files/voice/data/resources/`。按需要创建目录，解压模型包后保持每个模型内部的文件结构。使用可信来源提供的模型、配置和源码。
 
 ```text
 resources/
@@ -38,7 +38,7 @@ resources/
 
 每个模型放在一个一级子目录里，必要文件需完整且非空。插件先检查上图所示的标准包名，再检查直接放在 `models/asr/` 或 `models/tts/` 中的文件，最后按名称检查其他一级子目录。避免解压后多套一层目录。本机转写可自动选用完整的模型。旧音色继续使用 CosyVoice 3。要用其他模型，可在对应的模型列表里指定。更换、移动或删除指定模型后请重新检查选择，缺少资源时不会改用云服务。
 
-如需共用外部资源，在启动宿主前将环境变量 `HARNESS_VOICE_RESOURCES` 设为资源根的绝对路径。插件只在指定根下查找，仍兼容 `models/speech/<标准包名>/` 和旧版 `models/speech/cosyvoice3-source/`。独立 Python 和源码位置见 插件的 config.toml。取消变量后重启可恢复实例默认目录。
+如需共用外部资源，在启动宿主前将环境变量 `HARNESS_VOICE_RESOURCES` 设为资源根的绝对路径。插件只在指定根下查找，仍兼容 `models/speech/<标准包名>/` 和旧版 `models/speech/cosyvoice3-source/`。在资源根下新建 `paths.toml` 可覆盖 插件的 config.toml 中的合成环境路径。顶层支持 `python`、`source`、`qwen_python`，例如 `python = "tools/my-env/Scripts/python.exe"`。相对路径以资源根为准。使用你信任的本地解释器，修改后重启。这样更新插件时可以保留配置。取消变量后重启可恢复实例默认目录。
 
 ### 转写模型
 
@@ -87,10 +87,10 @@ num_emotions = 3
 
 ### Qwen3-TTS
 
-在安装目录 `app\plugins\voice` 打开 PowerShell，确认 [requirements-qwen-tts.txt](requirements-qwen-tts.txt) 在当前目录。以下示例用 Python 3.12 新建独立环境，先安装相互兼容的 PyTorch 和 torchaudio，再安装 `qwen-tts==0.1.1`。如需特定显卡版本，请替换安装 torch 的那一行。自定义数据根请改 `$resources`。
+在插件包解压目录 打开 PowerShell，确认 [requirements-qwen-tts.txt](requirements-qwen-tts.txt) 在当前目录。以下示例用 Python 3.12 新建独立环境，先安装相互兼容的 PyTorch 和 torchaudio，再安装 `qwen-tts==0.1.1`。如需特定显卡版本，请替换安装 torch 的那一行。自定义数据根请改 `$resources`。
 
 ```powershell
-$resources = Join-Path $env:LOCALAPPDATA 'AIgirl/storage/harness_host/plugin_files/voice/data/resources'
+$resources = Join-Path $env:LOCALAPPDATA 'AIgirl/storage/desktop/plugin_files/voice/data/resources'
 if ($env:HARNESS_VOICE_RESOURCES) { $resources = $env:HARNESS_VOICE_RESOURCES }
 $venv = Join-Path $resources 'tools/qwen-tts-env'
 py -3.12 -m venv $venv
@@ -108,12 +108,12 @@ $python = Join-Path $venv 'Scripts/python.exe'
 
 准备 Windows x64、[Python 3.12 x64](https://www.python.org/downloads/windows/) 和 [Git](https://git-scm.com/downloads/win)。若已配置兼容环境，直接到插件页检查即可。下面使用 PyTorch 2.3.1 的 CUDA 12.1 构建，请先核对显卡驱动和磁盘空间。这套 PyTorch 约占 4.1 GiB，另需为模型和其余依赖留出空间。
 
-打开包含这份 README 的语音插件文件夹，安装版在 `安装目录\app\plugins\voice`。在这里打开 PowerShell，确认 [requirements-cosyvoice3.txt](requirements-cosyvoice3.txt) 和 [constraints-cosyvoice3.txt](constraints-cosyvoice3.txt) 都在当前目录。
+打开包含这份 README 的语音插件文件夹，也可使用与插件版本匹配的源码目录。在这里打开 PowerShell，确认 [requirements-cosyvoice3.txt](requirements-cosyvoice3.txt) 和 [constraints-cosyvoice3.txt](constraints-cosyvoice3.txt) 都在当前目录。
 
 以下命令适用于首次安装时的空目录。若使用其他数据根或外部资源根，请将 `$resources` 改为对应位置。先获取配套的 [CosyVoice 源码](https://github.com/FunAudioLLM/CosyVoice) 和 [Matcha-TTS](https://github.com/shivammehta25/Matcha-TTS)。示例使用的 CosyVoice 3 模型版本为 `9f9c56f2514700ef79d64fd0afb693e0d672373b`。
 
 ```powershell
-$resources = Join-Path $env:LOCALAPPDATA 'AIgirl/storage/harness_host/plugin_files/voice/data/resources'
+$resources = Join-Path $env:LOCALAPPDATA 'AIgirl/storage/desktop/plugin_files/voice/data/resources'
 if ($env:HARNESS_VOICE_RESOURCES) { $resources = $env:HARNESS_VOICE_RESOURCES }
 $tools = Join-Path $resources 'tools'
 $source = Join-Path $tools 'cosyvoice3-source'

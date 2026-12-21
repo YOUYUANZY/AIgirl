@@ -11,11 +11,11 @@ Choose an API based on what starts the action.
 | Goal | Start here | Example |
 | --- | --- | --- |
 | Run a command when someone clicks a button in chat | [Commands and buttons](python.md#commands-and-buttons) | The dice example below |
-| Let a companion decide when to look up earlier messages | [Tools](chat.md#tool-selection-and-construction) | [Chat history](../../../plugins/chat_history/plugin.py) |
-| Include the current time in each turn | [Material providers](chat.md#material-providers) | [Real time](../../../plugins/real_time/plugin.py) |
+| Let a companion decide when to look up earlier messages | [Tools](chat.md#tool-selection-and-construction) | [Chat history](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/chat_history/plugin.py) |
+| Include the current time in each turn | [Material providers](chat.md#material-providers) | [Real time](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/real_time/plugin.py) |
 | Turn a recording into a draft | [Speech transcription](chat.md#speech-transcription) | [Local transcription and upload consent](../api/media.md#transcribe-a-recording) |
-| Manage content on a separate page | [Page messages](pages.md) | [Stickers](../plugins/stickers.md) |
-| Organize information periodically while the app is open | [Background jobs](python.md#background-jobs) | [Memory](../plugins/memory.md) |
+| Manage content on a separate page | [Page messages](pages.md) | [Stickers](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/stickers.md) |
+| Organize information periodically while the app is open | [Background jobs](python.md#background-jobs) | [Memory](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/memory.md) |
 
 ## Add a dice button to chat
 
@@ -67,7 +67,7 @@ At startup, the host calls `activate`. The `command` registration names the comm
 ./runtime/dev/Scripts/python.exe -B -m harness_host --fake --port 0 --data-root runtime/plugin-dev
 ```
 
-Open the address printed after `HARNESS_URL`. Under **插件 → 管理插件** (Plugins → Manage plugins), check that **Roll a die** is running. Create a test companion, open **更多工具** (More tools) beside the composer, and click **Roll a die** twice. Look for two separate messages in the timeline.
+Open the address printed after `HARNESS_URL`. Under **插件 → 已安装** (Plugins → Installed), check that **Roll a die** is running. Create a test companion, open **更多工具** (More tools) beside the composer, and click **Roll a die** twice. Look for two separate messages in the timeline.
 
 **Share a desktop build.** Run this command inside `dice/`, or select both files and compress them together. Opening the ZIP should show `plugin.json` and `plugin.py` at the top level.
 
@@ -75,7 +75,7 @@ Open the address printed after `HARNESS_URL`. Under **插件 → 管理插件** 
 python -m zipfile -c ../dice-1.0.0.zip plugin.json plugin.py
 ```
 
-In a separate desktop instance, open **插件 → 管理插件 → 安装或更新** (Plugins → Manage plugins → Install or update), select the ZIP, then quit and reopen AIgirl. Try the button, uninstall the package, and restart once more. If that instance has no source plugin with the same ID, the button disappears. The rolls stay in the conversation.
+In a separate desktop instance, open **插件 → 已安装 → 从本地 ZIP 安装** (Plugins → Installed → Install from a local ZIP), select the ZIP, then quit and reopen AIgirl. Try the button, uninstall the package, and restart once more. If that instance has no source plugin with the same ID, the button disappears. The rolls stay in the conversation.
 
 ### 4. Test the command directly
 
@@ -104,6 +104,8 @@ On success, the host returns HTTP 200. Your plugin supplies `result.value`. The 
 ```
 
 ## Plugin lifecycle
+
+The ID `market` is reserved for the built-in marketplace. It ships with the application, can be disabled, and has no ZIP replacement. A release build scans only that built-in directory. Put business plugins in ZIPs with a root-level `plugin.json`. The host retrieves the catalog from an immutable GitHub release, checks file sizes, SHA-256 digests and the package manifest, and saves the provenance of each installed slot. The catalog’s `release_revision` identifies the original release containing that ZIP. `source_commit` identifies the corresponding source code. The [HTTP API](../api/plugins.md#marketplace-and-desktop-updates) distinguishes built-in, project, official and local origins. Switching origins keeps the plugin’s private data, so ask for confirmation first. Treat installed code as read-only. The host blocks marketplace takeovers and replacement of official packages if the original files have changed or cannot be verified. Save any edits before manually replacing a local ZIP with another local ZIP. Activation and rollback both check the supported application range of official packages.
 
 At startup the host selects one directory for each plugin ID, checks the manifest, and loads the entry point. The installed version shown in the plugin manager may differ from the running version.
 

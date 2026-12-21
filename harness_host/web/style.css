@@ -301,6 +301,12 @@ dialog::backdrop { background: var(--ui-scrim); }
 }
 #plugin-management, #operations { padding: 18px 22px; border-radius: 16px; background: var(--ui-surface); border: 1px solid var(--ui-edge); }
 #plugin-management > .hint { margin: 12px 0 8px; }
+.install details { width: 100%; }
+.install summary { color: var(--ui-accent); font-weight: 600; }
+.install p { margin: 6px 0 10px; }
+.install > details > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.install input { max-width: 100%; }
+#plugins .plugin-failure { color: var(--ui-danger); }
 .install input { flex: 1; }
 .install input::file-selector-button { font: inherit; margin-right: 10px; color: var(--ui-accent); border: none; background: transparent; cursor: pointer; }
 #plugins .entry:last-child, #operations > .entry:last-child { border-bottom: none; padding-bottom: 0; }
@@ -425,7 +431,7 @@ dialog::backdrop { background: var(--ui-scrim); }
     border-right: 0; border-bottom: 1px solid var(--ui-edge);
   }
   .settings-nav button {
-    flex: 1; justify-content: center; gap: 5px; width: auto; margin: 0; padding: 8px 6px; font-size: 14px; white-space: nowrap;
+    flex: 1; justify-content: center; gap: 5px; width: auto; margin: 0; padding: 8px 5px; font-size: 14px; white-space: nowrap;
   }
   .settings-nav .icon { display: none; }
   .settings-content { padding: 20px 28px; }
@@ -436,6 +442,10 @@ dialog::backdrop { background: var(--ui-scrim); }
   .settings-fields, .avatar-group { padding-inline: 15px; }
   .settings-fields label { padding-block: 13px; }
   .settings-actions { margin-top: 16px; }
+}
+@media (max-width: 565px) {
+  .settings-nav { padding: 59px 10px 8px; flex-wrap: wrap; }
+  .settings-nav button { flex-basis: 30%; }
 }
 .install, .entry footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .entry { padding: 15px 0; border-bottom: 1px solid var(--ui-edge); }

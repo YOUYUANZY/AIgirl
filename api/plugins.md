@@ -17,6 +17,8 @@
   "version": "1.1.1",
   "installed": false,
   "source": "project",
+  "origin": "project",
+  "running_origin": "project",
   "running_source": "project",
   "enabled": true,
   "running_version": "1.1.1",
@@ -53,6 +55,25 @@ curl.exe --form "package=@$package" "$base/native/plugins"
 | `DELETE /native/plugins/{name}` | 排队卸载 ZIP，响应中的 `enabled` 为 `null`。重启后若项目仍有同 ID 源码，会重新发现该插件。 |
 
 两者成功均为 200，返回 `operation_id`、`id`、`enabled`、`restart_required`。配置变更在重启后生效。目标不存在返回 404，仅有源码时请求卸载返回 409 `project_plugin`。
+
+内置 `market` 只能启停，不能覆盖或卸载。`origin`、`running_origin` 分别标识已选来源和运行来源，取值为 `builtin`（内置）、`project`（项目源码）、`official`（官方市场）、`local`（本地 ZIP），缺失为 `null`。官方包另有 `min_app`（含）、`max_app`（不含，空表示不限）。用本地 ZIP 替换官方包时返回 409 `source_change` 和 `confirmation`。提示同 ID 代码可访问原私有数据，用户同意后以新操作编号重发相同文件并带上该表单字段。
+
+## 市场与本体更新
+
+下表路径均带 `/native` 前缀，均为零模型调用。`GET /native/status` 增加 `market_url`（未运行时为空）、`app_version`、`build_kind`（`development` 或 `release`）、`platform` 和 `managed`。仅 `managed=true` 的实例可请求本体更新。写请求沿用操作头。
+
+| 接口 | 参数和成功结果 |
+| --- | --- |
+| `GET /market` | 只读缓存，返回 `revision`、`checked_at`、`warning`、`items`。首次无缓存修订号为 0。每项含 ID、版本、字节数、摘要、选择令牌、源码地址、依赖说明、运行和已装版本、来源、启停与待重启状态。`action` 为 `install`、`update`、`installed`、`blocked`，限制见 `reason`。`release_revision` 标明该版本 ZIP 所在的目录修订号。 |
+| `POST /market/refresh` | 无请求体。从官方插件仓读取最新的不可变 Release，核对 `catalog.v1.json` 的大小和 SHA-256，成功返回快照和 `operation_id`，失败保留原缓存。 |
+| `POST /market/install` | 提交 `revision`、`confirmed:true` 和 1–64 个不同 ID 的 `items`。每项只回传快照的 `id`、`version`、`sha256`、`token`。返回 `operation_id` 和 `installed`。按 `release_revision` 核对各版本的原始 Release 和附件，全部验证通过后整批登记，重启后按插件分别激活。 |
+| `GET /distribution/progress/{operation_id}` | 返回已下载字节数 `received` 和总量 `total`，未知总量为空。提交前可用 `POST /native/operations/{operation_id}/cancel` 请求取消。 |
+| `GET /updates` · `POST /updates/check` | 前者读本地状态，后者检查本体仓最新不可变 Release，核对 `app.v1.json` 和更新包元数据。均无请求体。返回 `managed`、`version`、`latest`、`revision`、`changes`、`bytes`、`ready`、`blockers`、`message`。 |
+| `POST /updates/download` | 提交 `revision`、`version`、`confirmed:true`，暂存校验通过的完整更新包，返回更新状态。 |
+| `POST /updates/restart` | 提交 `version`、`confirmed:true`。返回 `restarting:true`、`version` 和 `operation_id`。退出后由启动器备份并试运行，失败恢复旧程序。 |
+| `POST /updates/ready` | 仅供试运行窗口首屏就绪后带 `X-Update-Session` 调用。成功返回 `ready:true`，会话错误返回 403，无试运行或确认失败返回 409。 |
+
+409 表示市场已停用、选择已变化、包被本地修改、清单回退、版本不兼容、宿主忙碌或当前实例不支持更新等，按响应原因刷新或排除阻塞后再试。切换期间，除试运行确认外的写入返回 409。来源不符返回 400，超限 413，清单或包校验失败 422，网络失败 502。只有 GitHub 标记为 `immutable:true` 的正式发行版可用于在线分发，草稿和预发布版均会被拒绝。停用市场后仍可独立管理本地 ZIP。
 
 ## 读取页面
 

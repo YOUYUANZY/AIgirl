@@ -23,7 +23,7 @@
 
 ### 在 Windows 上用起来
 
-1. 从[最新版本](https://github.com/YOUYUANZY/AIgirl/releases/latest)下载并运行 `AIgirl-版本号-Setup.exe`，选择空文件夹。保留默认勾选就能开始，安装版自带聊天所需的运行环境。
+1. 从[最新版本](https://github.com/YOUYUANZY/AIgirl/releases/latest)下载并运行 `AIgirl-版本号-Setup.exe`，选择空文件夹。安装版自带聊天所需的运行环境和内置插件市场。
 2. 打开 **AIgirl.exe**，进入「设置 → 默认模型」。清空「API 根地址」就能从列表里选服务商，填好 API Key 和模型 ID 后保存。想试试插话和分条回复，选一个支持工具调用的模型，勾选「即时聊天」。
 3. 在「我的伴侣」旁点「＋ 新建」。按 **Ctrl + Enter** 发送，**Enter** 换行。
 
@@ -51,18 +51,18 @@ $python = (Resolve-Path ./runtime/dev/Scripts/python.exe).Path
 
 ## 插件
 
-安装向导默认勾选八个常用插件。装好以后，在侧栏点「插件」，用图钉把常用页面固定下来。
+打开「插件 → 发现」选择插件，确认安装后重新打开应用。宿主从 [官方插件仓](https://github.com/YOUYUANZY/AIgirl-plugins/releases/latest) 的最新不可变 Release 获取目录，核对下载大小和 SHA-256。在「已安装」也可导入本地 ZIP。用图钉把常用页面固定在侧栏。正式安装版从「设置 → 关于与更新」检查本体更新。
 
-| 想试试什么 | 默认插件 |
+| 想试试什么 | 推荐插件 |
 | --- | --- |
-| 在一长串消息里找到那句原话，再引用它 | [查聊天记录](plugins/chat_history/README.md) · [引用回复](plugins/quote_reply/README.md) |
-| 写日记，让对话里有日期和时间间隔 | [记忆](plugins/memory/README.md) · [现实时间](plugins/real_time/README.md) |
-| 整理表情包，给不同伴侣启用各自的技能 | [表情](plugins/stickers/README.md) · [技能](plugins/skills/README.md) |
-| 聊天和记忆整理分开选模型，查看可用工具 | [模型管理](plugins/model_manager/README.md) · [工具管理](plugins/tool_manager/README.md) |
+| 在一长串消息里找到那句原话，再引用它 | [查聊天记录](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/chat_history/README.md) · [引用回复](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/quote_reply/README.md) |
+| 写日记，让对话里有日期和时间间隔 | [记忆](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/memory/README.md) · [现实时间](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/real_time/README.md) |
+| 整理表情包，给不同伴侣启用各自的技能 | [表情](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/stickers/README.md) · [技能](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/skills/README.md) |
+| 聊天和记忆整理分开选模型，查看可用工具 | [模型管理](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/model_manager/README.md) · [工具管理](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/tool_manager/README.md) |
 
-想知道一次回复调用了几次模型、花了多少钱，可以在安装时加选[运行日志](plugins/logs/README.md)和[费用](plugins/usage/README.md)。
+想知道一次回复调用了几次模型、花了多少钱，可以在「发现」中添加[运行日志](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/logs/README.md)和[费用](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/usage/README.md)。
 
-**预设**和**语音**各有一份独立 ZIP。把需要的 ZIP 放在安装器旁边，保留文件名，勾选对应插件就行。预设可以编辑角色设定、调整上下文顺序。语音可以把录音转成草稿，也能用选定的音色生成语音消息。
+**预设**和**语音**均独立分发，可按需安装。预设可以编辑角色设定、调整上下文顺序。语音可以把录音转成草稿，也能用选定的音色生成语音消息。
 
 ## 模型支持
 

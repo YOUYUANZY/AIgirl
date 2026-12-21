@@ -2,6 +2,8 @@
 
 [简体中文](../architecture.md)
 
+The built-in marketplace presents available versions. The host checks release provenance and file integrity, records plugin choices and owns the Installed view. The Windows launcher switches application versions after exit and restores the previous program if a trial fails. The application and plugin feeds each use the latest immutable release from their own GitHub repository. The host checks file sizes and SHA-256 digests. See the [distribution API](api/plugins.md#marketplace-and-desktop-updates).
+
 AIgirl runs on a single Windows computer. The desktop app manages the window and process lifecycle. The Python host owns sessions and storage. The execution engine runs the model and tool loop. Plugins extend the host through public interfaces.
 
 [Processes and data](#processes-and-data) · [Interruptions](#interruptions-and-cancellation) · [Plugin design](#plugin-design) · [Trace a reply](#trace-a-reply)
@@ -64,7 +66,7 @@ You provide the local speech models. Some synthesis models run with the bundled 
 
 ### Why keep memory separate from chat?
 
-The timeline keeps the original messages. A model's context window limits how much of that history it can read in a single request. The [Memory plugin](plugins/memory.md) maintains editable persistent notes, journal entries, and summaries. It provides them through context and search tools. Editing a summary leaves the original conversation intact. Automatic organization makes extra model calls. Memory is off by default for each companion.
+The timeline keeps the original messages. A model's context window limits how much of that history it can read in a single request. The [Memory plugin](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/memory.md) maintains editable persistent notes, journal entries, and summaries. It provides them through context and search tools. Editing a summary leaves the original conversation intact. Automatic organization makes extra model calls. Memory is off by default for each companion.
 
 ## Trace a reply
 

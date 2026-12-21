@@ -1,8 +1,0 @@
-{
-  "id": "real_time",
-  "title": "现实时间",
-  "version": "1.1.0",
-  "host_api": 1,
-  "requires": ["context", "material_sources"],
-  "backend": "plugin.py"
-}

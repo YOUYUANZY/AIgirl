@@ -25,7 +25,7 @@ Add memory, character presets, or voice when you want them. Have an idea of your
 
 The current interface is in Simplified Chinese. The guides include the labels you'll see on screen.
 
-1. Download `AIgirl-<version>-Setup.exe` from the [latest release](https://github.com/YOUYUANZY/AIgirl/releases/latest). Choose an empty folder and keep the default selections. The installer includes the runtime for chat.
+1. Download `AIgirl-<version>-Setup.exe` from the [latest release](https://github.com/YOUYUANZY/AIgirl/releases/latest). Choose an empty folder. The installer includes the chat runtime and plugin market.
 2. Launch **AIgirl.exe** and open **设置 → 默认模型** (Settings → Default model). Clear the API base URL field to pick a provider, then enter your API key and model ID and save. For interruptions and multi-message replies, choose a model that supports tool calls and enable 即时聊天 (Interactive chat).
 3. Click **＋ 新建** (New) next to **我的伴侣** (My companions). Press **Ctrl + Enter** to send a message and **Enter** to start a new line.
 
@@ -53,18 +53,18 @@ While the server is running, you can [send and read messages over HTTP](docs/en/
 
 ## Plugins
 
-The installer selects eight plugins by default. Once the app opens, go to **插件** (Plugins) in the sidebar and pin the pages you use most.
+Open **插件 → 发现** (Plugins → Discover), review the selection and restart after installation. The host reads the latest immutable release in the [official plugin repository](https://github.com/YOUYUANZY/AIgirl-plugins/releases/latest) and checks download sizes and SHA-256 digests. **已安装** (Installed) also accepts local ZIP files. Check for desktop updates in **设置 → 关于与更新**.
 
-| What you can do | Default plugins |
+| What you can do | Recommended plugins |
 | --- | --- |
-| Find an old message and quote the exact words | [Chat history](docs/en/plugins/chat_history.md) · [Quote reply](docs/en/plugins/quote_reply.md) |
-| Keep a journal and give the model a sense of time between messages | [Memory](docs/en/plugins/memory.md) · [Real time](docs/en/plugins/real_time.md) |
-| Organize stickers and choose skills for each companion | [Stickers](docs/en/plugins/stickers.md) · [Skills](docs/en/plugins/skills.md) |
-| Choose different models for chat and memory, and inspect the tools they can use | [Model manager](docs/en/plugins/model_manager.md) · [Tool manager](docs/en/plugins/tool_manager.md) |
+| Find an old message and quote the exact words | [Chat history](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/chat_history.md) · [Quote reply](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/quote_reply.md) |
+| Keep a journal and give the model a sense of time between messages | [Memory](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/memory.md) · [Real time](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/real_time.md) |
+| Organize stickers and choose skills for each companion | [Stickers](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/stickers.md) · [Skills](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/skills.md) |
+| Choose different models for chat and memory, and inspect the tools they can use | [Model manager](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/model_manager.md) · [Tool manager](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/tool_manager.md) |
 
-To see how many model calls went into a reply and how much they cost, select [Logs](docs/en/plugins/logs.md) and [Usage](docs/en/plugins/usage.md) during setup.
+To see how many model calls went into a reply and how much they cost, select [Logs](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/logs.md) and [Usage](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/usage.md) in Discover.
 
-**Presets** and **Voice** are separate ZIP downloads. Place the ZIP you need next to the installer, keep its original name, and select the plugin in the wizard. Presets let you edit character instructions and reorder the context the model sees. Voice can transcribe a recording into an editable draft or generate an audio message in a voice you choose.
+**Presets** and **Voice** can be installed independently. Presets let you edit character instructions and reorder the context the model sees. Voice can transcribe a recording into an editable draft or generate an audio message in a voice you choose.
 
 ## Model support
 

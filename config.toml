@@ -1,3 +1,15 @@
+[distribution]
+development_version = "1.1.0"
+plugins_url = "https://api.github.com/repos/YOUYUANZY/AIgirl-plugins/releases/latest"
+app_url = "https://api.github.com/repos/YOUYUANZY/AIgirl/releases/latest"
+timeout_seconds = 30
+manifest_bytes = 4194304
+plugin_bytes = 536870912
+plugin_unpacked_bytes = 1073741824
+app_bytes = 1073741824
+update_unpacked_bytes = 2147483648
+update_start_timeout_seconds = 90
+
 [harness_host]
 # 本机回环端口，0 表示由系统分配。
 port = 0

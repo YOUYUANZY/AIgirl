@@ -105,7 +105,7 @@ python -m pip install --only-binary=:all: --no-compile --target workers/engine/d
 python -m zipfile -c ../mini_calc-1.0.0.zip plugin.json plugin.py workers
 ```
 
-在「插件 → 管理插件」安装 ZIP，重开宿主。向该实例发送以下请求。
+在「插件 → 已安装 → 从本地 ZIP 安装」安装 ZIP，重开宿主。向该实例发送以下请求。
 
 ```http
 POST /native/commands/mini_calc.compute HTTP/1.1

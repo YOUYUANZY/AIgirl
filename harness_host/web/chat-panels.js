@@ -136,7 +136,7 @@ export function setupPages(pages, api, open) {
     card.append(item, pin);
     byId("pages").append(card);
   }
-  if (!pages.length) byId("catalog").firstElementChild.textContent = "暂无可打开的插件页面。可在「管理插件」安装或启用插件。";
+  if (!pages.length) byId("catalog").firstElementChild.textContent = "暂无可打开的插件页面。可在「已安装」启用插件或安装本地 ZIP。";
   render();
   void update();
 }

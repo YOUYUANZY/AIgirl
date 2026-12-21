@@ -2,7 +2,7 @@
 
 [简体中文](../../voice/README.md)
 
-Place the matching `voice-<version>.zip` next to the installer and select **Voice (语音)** during installation. Keep the original filename. You can also select the ZIP under **Plugins → Manage plugins → Install or update (插件 → 管理插件 → 安装或更新)** and restart AIgirl. Update AIgirl and the Voice plugin together.
+Choose **Voice (语音)** under **Plugins → Discover (插件 → 发现)**, or select a trusted Voice ZIP under **Plugins → Installed (插件 → 已安装)**. Restart AIgirl to activate the plugin.
 
 **Support for the voice models and cloud services added in AIgirl 1.0.1 is experimental.** You can keep using SenseVoiceSmall for transcription and CosyVoice 3 for synthesis. When trying a new model, check the transcript of a short recording or preview a voice before applying it to your companion.
 
@@ -21,7 +21,7 @@ The voice library, voice creation form and local model list follow **Settings �
 
 For the Windows installer, paste this location into File Explorer’s address bar.
 
-`%LOCALAPPDATA%\AIgirl\storage\harness_host\plugin_files\voice\data\resources`
+`%LOCALAPPDATA%\AIgirl\storage\desktop\plugin_files\voice\data\resources`
 
 When running from source, the default is `storage/harness_host/plugin_files/voice/data/resources/`. For a custom data root, use `<data root>/plugin_files/voice/data/resources/` for that instance.
 
@@ -46,7 +46,7 @@ Use a single folder per model. The plugin checks the standard package folders ab
 
 ### Share resources across installations
 
-Before starting the host, set `HARNESS_VOICE_RESOURCES` to the absolute path of the shared resource root. The plugin searches only under that root. It also recognizes the older `models/speech/<standard package name>/` and `models/speech/cosyvoice3-source/` layouts. The plugin's `config.toml` specifies the separate Python interpreters and engine source paths. Unset the variable and restart to return to the instance default.
+Before starting the host, set `HARNESS_VOICE_RESOURCES` to the absolute path of the shared resource root. The plugin searches only under that root. It also recognizes the older `models/speech/<standard package name>/` and `models/speech/cosyvoice3-source/` layouts. To keep custom synthesis paths across plugin updates, create `paths.toml` in the resource root. It accepts `python`, `source` and `qwen_python` as top-level keys. For example, `python = "tools/my-env/Scripts/python.exe"` resolves relative to the resource root. Only use trusted Python interpreters and restart AIgirl after editing the file. Unset the variable and restart to return to the instance default.
 
 ### Transcription models
 
@@ -95,10 +95,10 @@ Local transcription and sherpa-onnx synthesis use the bundled runtime. The follo
 
 ### Qwen3-TTS
 
-Open PowerShell in `<installation folder>\app\plugins\voice` and check that [requirements-qwen-tts.txt](../../voice/requirements-qwen-tts.txt) is present. This example creates a separate Python 3.12 environment and installs matching builds of PyTorch and torchaudio before `qwen-tts==0.1.1`. Adjust the torch command for your GPU if needed. For a custom data root, change `$resources`.
+Open PowerShell in `%LOCALAPPDATA%\AIgirl\storage\desktop\plugins\voice\<active installation slot>` and check that [requirements-qwen-tts.txt](../../voice/requirements-qwen-tts.txt) is present. This example creates a separate Python 3.12 environment and installs matching builds of PyTorch and torchaudio before `qwen-tts==0.1.1`. Adjust the torch command for your GPU if needed. For a custom data root, change `$resources`.
 
 ```powershell
-$resources = Join-Path $env:LOCALAPPDATA 'AIgirl/storage/harness_host/plugin_files/voice/data/resources'
+$resources = Join-Path $env:LOCALAPPDATA 'AIgirl/storage/desktop/plugin_files/voice/data/resources'
 if ($env:HARNESS_VOICE_RESOURCES) { $resources = $env:HARNESS_VOICE_RESOURCES }
 $venv = Join-Path $resources 'tools/qwen-tts-env'
 py -3.12 -m venv $venv
@@ -118,14 +118,14 @@ You need Windows x64, [Python 3.12 x64](https://www.python.org/downloads/windows
 
 The example uses PyTorch 2.3.1 for CUDA 12.1. Check your graphics driver and available disk space first. Allow about 4.1 GiB for this PyTorch build, plus space for the model and remaining dependencies.
 
-Open PowerShell in your installed voice plugin folder, `<installation folder>\app\plugins\voice`. Make sure [requirements-cosyvoice3.txt](../../voice/requirements-cosyvoice3.txt) and [constraints-cosyvoice3.txt](../../voice/constraints-cosyvoice3.txt) are both in your current directory.
+Open PowerShell in your installed voice plugin folder, `%LOCALAPPDATA%\AIgirl\storage\desktop\plugins\voice\<active installation slot>`. Make sure [requirements-cosyvoice3.txt](../../voice/requirements-cosyvoice3.txt) and [constraints-cosyvoice3.txt](../../voice/constraints-cosyvoice3.txt) are both in your current directory.
 
 ### Get the engine source
 
 These commands assume a fresh installation with empty destination folders. Adjust `$resources` if you use another data root or external resource location. The example pairs [CosyVoice](https://github.com/FunAudioLLM/CosyVoice) and [Matcha-TTS](https://github.com/shivammehta25/Matcha-TTS) with CosyVoice 3 model revision `9f9c56f2514700ef79d64fd0afb693e0d672373b`.
 
 ```powershell
-$resources = Join-Path $env:LOCALAPPDATA 'AIgirl/storage/harness_host/plugin_files/voice/data/resources'
+$resources = Join-Path $env:LOCALAPPDATA 'AIgirl/storage/desktop/plugin_files/voice/data/resources'
 if ($env:HARNESS_VOICE_RESOURCES) { $resources = $env:HARNESS_VOICE_RESOURCES }
 $tools = Join-Path $resources 'tools'
 $source = Join-Path $tools 'cosyvoice3-source'
@@ -203,7 +203,7 @@ AIgirl records zero model charges for local transcription and synthesis. By defa
 
 Click **Apply to current companion (应用给当前伴侣)** to save the model, voice and settings. Applying a voice makes no model call. For a cloud voice, click **Confirm (确认应用)** separately. After approval, each time this companion prepares speech, the provider receives the text to read and the voice settings without asking again. Even an unsent message can incur synthesis charges. To stop future use, apply a local voice or click **Disable companion voice (关闭伴侣语音)**.
 
-Your companion decides when to send audio. The chat model uses **Prepare voice (准备语音)** to synthesize the audio, then **Send media (发送媒体)** to send it. Each preparation runs synthesis once. Sending a voice message takes at least two chat model calls, billed separately. If **Prepare voice** is unavailable, check the synthesis model, voice settings and **Send media** in [Tool Manager (工具管理)](../plugins/tool_manager.md).
+Your companion decides when to send audio. The chat model uses **Prepare voice (准备语音)** to synthesize the audio, then **Send media (发送媒体)** to send it. Each preparation runs synthesis once. Sending a voice message takes at least two chat model calls, billed separately. If **Prepare voice** is unavailable, check the synthesis model, voice settings and **Send media** in [Tool Manager (工具管理)](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/tool_manager.md).
 
 Click a voice bubble to play or pause. **Show transcript (转文字)** displays the text saved with the message. Even without synthesis resources, you can manage voices and play existing previews and previous voice messages. Playback and reading transcripts make no model calls.
 

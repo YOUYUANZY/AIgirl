@@ -13,6 +13,11 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 struct Backend(Mutex<Child>);
 
+fn update_session() -> Option<PathBuf> {
+    option_env!("AIGIRL_RELEASE_BUILD")?;
+    env::var_os("AIGIRL_LAUNCH_DIR").map(PathBuf::from)
+}
+
 impl Backend {
     fn request_shutdown(&self) {
         if let Ok(mut child) = self.0.lock() {
@@ -26,7 +31,16 @@ impl Backend {
         if let Ok(mut child) = self.0.lock() {
             // 给 HTTP 请求和插件清理留出退出时间，同时防止桌面因插件阻塞无法退出。
             let deadline = Instant::now() + Duration::from_secs(10);
-            while matches!(child.try_wait(), Ok(None)) {
+            while let Ok(status) = child.try_wait() {
+                if let Some(exit) = status {
+                    // 只有正常退完的宿主才能授权启动器继续下一步。
+                    if let Some(dir) = update_session().filter(|_| exit.success()) {
+                        if dir.join("request.json").is_file() {
+                            let _ = fs::write(dir.join("stopped"), b"ok");
+                        }
+                    }
+                    break;
+                }
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -82,7 +96,7 @@ fn data_root(root: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     Ok(root.join(path))
 }
 
-fn start_backend(root: &Path, data: &Path) -> io::Result<(Backend, String)> {
+fn start_backend(root: &Path, data: &Path, handle: tauri::AppHandle) -> io::Result<(Backend, String)> {
     let logs = data.join("logs");
     fs::create_dir_all(&logs)?;
     let stderr = OpenOptions::new()
@@ -90,7 +104,12 @@ fn start_backend(root: &Path, data: &Path) -> io::Result<(Backend, String)> {
         .append(true)
         .open(logs.join("host.log"))?;
     let python = env::var_os("HARNESS_PYTHON").unwrap_or_else(|| "python".into());
-    let mut child = Command::new(python)
+    let mut command = Command::new(python);
+    command.env_remove("AIGIRL_DESKTOP");
+    if update_session().is_some() {
+        command.env("AIGIRL_DESKTOP", "1");
+    }
+    let mut child = command
         .args(["-B", "-m", "harness_host", "--watch-parent", "--data-root"])
         .arg(data)
         .current_dir(root)
@@ -109,7 +128,9 @@ fn start_backend(root: &Path, data: &Path) -> io::Result<(Backend, String)> {
     let (ready, receiver) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if line == "HARNESS_IN_USE" {
+            if line == "HARNESS_RESTART" && update_session().is_some() {
+                handle.exit(0);
+            } else if line == "HARNESS_IN_USE" {
                 let _ = ready.send(Err(io::Error::new(
                     io::ErrorKind::AddrInUse,
                     "这个数据目录已有运行中的实例，请返回已打开的窗口。",
@@ -137,9 +158,12 @@ fn main() {
         .setup(|app| {
             let root = project_root()?;
             let data = data_root(&root)?;
-            match start_backend(&root, &data) {
+            let trial = update_session().filter(|path| path.join("trial.json").is_file());
+            match start_backend(&root, &data, app.handle().clone()) {
                 Ok((backend, url)) => {
                     let origin = serde_json::to_string(&url)?;
+                    let nonce = trial.as_ref().and_then(|path| path.file_name()?.to_str());
+                    let session = serde_json::to_string(&nonce)?;
                     let download_prefix = format!("blob:{url}/");
                     WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
                         .title("AIgirl Harness")
@@ -147,7 +171,7 @@ fn main() {
                         .min_inner_size(600.0, 440.0)
                         .data_directory(data.join("webview"))
                         .initialization_script(format!(
-                            "if (window === top && location.origin === {origin}) window.harnessDownloadResults = true;"
+                            "if (window === top && location.origin === {origin}) {{ window.harnessDownloadResults = true; window.harnessUpdateTrial = {session}; }}"
                         ))
                         .on_download(move |webview, event| {
                             if let DownloadEvent::Finished { url, path, success } = event {
@@ -166,8 +190,25 @@ fn main() {
                         })
                         .build()?;
                     app.manage(backend);
+                    if let Some(dir) = trial {
+                        let handle = app.handle().clone();
+                        std::thread::spawn(move || {
+                            while dir.exists() && !dir.join("accepted").exists() {
+                                if dir.join("abort").exists() {
+                                    handle.exit(1);
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(100));
+                            }
+                        });
+                    }
                 }
                 Err(error) => {
+                    if let Some(dir) = trial {
+                        let _ = fs::write(dir.join("abort"), b"startup");
+                        app.handle().exit(1);
+                        return Ok(());
+                    }
                     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("error.html".into()))
                         .title("AIgirl Harness · 启动失败")
                         .inner_size(720.0, 430.0)

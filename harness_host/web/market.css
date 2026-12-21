@@ -1,0 +1,39 @@
+#discover-first { margin-top: 16px; }
+@media (min-width: 580px) {
+  #plugins article.entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 15px; }
+  #plugins article.entry > :not(footer) { grid-column: 1; }
+  #plugins article.entry footer { grid-area: 1 / 2 / 3; margin: 0; align-self: center; }
+}
+#plugins-view:has(#market:not([hidden])) .plugin-directory,
+#market { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+#market, .release-info {
+  padding: 16px 20px; border: 1px solid var(--ui-edge); border-radius: 16px;
+  background: var(--ui-surface); overflow-wrap: anywhere;
+}
+#market { min-height: 260px; }
+#market header, .download-progress { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+#market header { justify-content: space-between; color: var(--ui-muted); }
+#market-refresh, .download-progress button { flex: none; padding-block: 4px; }
+#market-warning:not(:empty), #market-loading:not(:empty) { margin-top: 8px; font-size: 14px; }
+#market-warning, #update-blockers { color: var(--ui-warning); }
+#market-frame { width: 100%; flex: 1; min-height: 130px; border: 0; }
+#market-confirm { width: min(468px, 94vw); padding: 22px 24px; overflow-wrap: anywhere; }
+#market-confirm p, .release-info p { font-size: 14px; color: var(--ui-muted); margin-top: 6px; }
+#market-selection { margin: 14px 0; overflow: auto; max-height: 34dvh; padding-left: 22px; }
+#market-selection li, .release-info p { white-space: pre-line; }
+#market-selection li + li { margin-top: 10px; }
+#market-confirm form { justify-content: flex-end; margin-top: 16px; }
+.download-progress { margin-top: 14px; flex-wrap: wrap; }
+.download-progress progress { flex: 1; min-width: 60px; height: 8px; accent-color: var(--ui-fill); }
+.release-info { margin-block: 22px 12px; padding: 20px 24px; }
+.release-info h2 { font-size: 20px; margin: 0; }
+.release-info .settings-actions:not(:has(button:not([hidden]))) { display: none; }
+#app-version { font-weight: 400; color: var(--ui-accent); }
+#update-offer { border-top: 1px solid var(--ui-edge); padding-top: 16px; margin-top: 16px; }
+#update-blockers { padding-left: 20px; }
+#update-blockers:empty { display: none; }
+@media (max-width: 600px) {
+  #market { padding: 10px 12px; }
+  .switch-group button { padding-inline: 9px; }
+  .release-info { padding: 14px 16px; }
+}

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>官方插件市场</title>
+  <link rel="stylesheet" href="/native/ui/theme.css">
+  <link rel="stylesheet" href="/native/ui/lucide.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="/native/ui/theme.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <input type="search" id="search" placeholder="搜索插件名称、功能或 ID" aria-label="搜索插件">
+    <button id="recommended" hidden>选中常用插件</button>
+  </header>
+  <main id="results" tabindex="-1"></main>
+  <footer hidden>
+    <span id="selection" role="status"></span>
+    <button id="clear">清空</button>
+    <button id="submit" class="primary">安装所选</button>
+  </footer>
+</body>
+</html>

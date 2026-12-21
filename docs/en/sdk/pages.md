@@ -2,6 +2,8 @@
 
 [简体中文](../../../harness_host/sdk-docs/pages.md)
 
+The built-in marketplace has a dedicated iframe. Only that window can send catalog selections over its bridge. The host handles confirmation, downloads and registration. Ordinary pages use the API below and cannot supply URLs or replace the application through that bridge.
+
 [Plugin API v1](README.md) / Pages · [Python API](python.md) · [Chat and models](chat.md) · [HTTP API](../api/README.md)
 
 [Example page](#show-the-current-companion) · [Protocol](#message-protocol) · [Page data](#page-data) · [Commands and drafts](#commands-and-drafts) · [Images](#image-picker) · [Tools and models](#tool-and-model-settings) · [Operations and logs](#operations-and-logs) · [Export](#export-json) · [Theming](#themes-and-long-text-editing)

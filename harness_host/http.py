@@ -7,8 +7,9 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 from zipfile import BadZipFile
 import re
+import sysconfig
 
-from fastapi import FastAPI, File, Query, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -18,6 +19,10 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .chat_models import ChatModelSelection
+from .distribution import StrictRecord, Version, Positive
+from .market import Market, Selection
+from .plugins import SourceChange
+from .updates import Updates
 from . import appearance, avatars, image_inputs
 from .logs import runtime_log
 from .model_config import BasicModelUpdate, ConfigChange, DEFAULT_USE, RecordID
@@ -100,6 +105,15 @@ class Enable(BaseModel):
     """保存插件下一次启动使用的配置。"""
 
     enabled: bool
+
+
+class RestartUpdate(StrictRecord):
+    version: Version
+    confirmed: Literal[True]
+
+
+class DownloadUpdate(RestartUpdate):
+    revision: Positive
 
 
 class Invoke(BaseModel):
@@ -196,9 +210,13 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
     if any(type(value) is not int or value < 1 for value in (host.photo_max_pixels, host.photo_model_edge)):
         raise ValueError("照片像素上限及模型预览长边须为正整数")
 
+    distribution = host.distribution
+    market = Market(host, distribution)
+    host.updates = Updates(host, distribution)
+
     @asynccontextmanager
     async def lifespan(app):
-        host.jobs.start()
+        host.updates.start_jobs()
         runtime_log("INFO", "HOST_READY", "宿主已启动", component="host.lifecycle")
         try:
             yield
@@ -225,7 +243,8 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
             except Exception:
                 host.reject_log(request.state.operation, "host", "log_write_failed", event_type="send_rejected")
             request.state.rejection = {"code": error.code, "reply_to_message_id": request.state.quote_id}
-        return JSONResponse({"code": error.code, "detail": str(error),
+        extra = {"confirmation": error.confirmation} if isinstance(error, SourceChange) else {}
+        return JSONResponse({"code": error.code, "detail": str(error), **extra,
                              "operation_id": getattr(request.state, "operation", None)}, status_code=error.status)
 
     @app.exception_handler(RequestValidationError)
@@ -250,6 +269,9 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
     async def record_response(request, call_next):
         # 插件安装等写操作只接收宿主页面或无浏览器来源的本地调用。
         origin = request.headers.get("Origin")
+        if host.updates.frozen and request.method not in {"GET", "HEAD"} and request.url.path != "/native/updates/ready":
+            return JSONResponse({"code": "update_pending", "detail": "正在切换版本，请等待重新打开。",
+                                 "operation_id": None}, status_code=409)
         if (request.method in {"POST", "PUT", "PATCH", "DELETE"} and origin
                 and origin != f"{request.url.scheme}://{request.url.netloc}"):
             return JSONResponse({"code": "origin_invalid", "detail": "写操作须来自本机宿主页面",
@@ -295,6 +317,10 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
         extensions = host.plugins.extensions(grants)
         extensions["roles"] = host.interactive_roles(extensions["roles"], snapshot)
         return {"host_api": HOST_API_VERSION, "capabilities": sorted(CAPABILITIES), "fake": fake,
+                "market_url": "/native/plugins/market/assets/project/index.html" if "market" in host.plugins.active else None,
+                "app_version": distribution.version, "managed": bool(host.updates.session),
+                "build_kind": "release" if (distribution.project / "version.txt").is_file() else "development",
+                "platform": sysconfig.get_platform().replace("-", "_"),
                 "model_ready": snapshot.status(DEFAULT_USE) == "ready", "model_config_error": snapshot.error,
                 "default_model": snapshot.options[default_id].name if default_id in snapshot.options else None,
                 "reply_poll_interval_ms": reply_poll_interval_ms, "reply_idle_poll_interval_ms": reply_idle_poll_interval_ms,
@@ -602,18 +628,64 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
             return {"operation_id": op.id, "media_id": media.hex}
         return host.operate(op, play)
 
+    @app.get("/native/market")
+    def market_snapshot():
+        return market.snapshot()
+
+    @app.post("/native/market/refresh")
+    def refresh_market(request: Request):
+        op = operation_for(request)
+        result = host.operate(op, lambda: market.refresh(op), serial=False)
+        return {**market.snapshot(), **result}
+
+    @app.post("/native/market/install")
+    def market_install(request: Request, body: Selection):
+        op = operation_for(request)
+        return host.operate(op, lambda: market.install(op, body), serial=False, cancellable=True)
+
+    @app.get("/native/distribution/progress/{operation_id}")
+    def progress(operation_id: UUID):
+        return distribution.progress.get(operation_id.hex, {"received": 0, "total": None})
+
+    @app.get("/native/updates")
+    def update_status():
+        return host.updates.status()
+
+    @app.post("/native/updates/check")
+    def update_check(request: Request):
+        op = operation_for(request)
+        return host.operate(op, lambda: host.updates.check(op), serial=False, cancellable=True)
+
+    @app.post("/native/updates/download")
+    def update_download(request: Request, body: DownloadUpdate):
+        op = operation_for(request)
+        return host.operate(op, lambda: host.updates.download(op, body.revision, body.version),
+                            serial=False, cancellable=True)
+
+    @app.post("/native/updates/restart")
+    def update_restart(request: Request, body: RestartUpdate, tasks: BackgroundTasks):
+        op = operation_for(request)
+        result = host.operate(op, lambda: host.updates.restart(op, body.version), serial=False, cancellable=True)
+        tasks.add_task(host.updates.close_window)
+        return result
+
+    @app.post("/native/updates/ready")
+    def update_ready(request: Request):
+        return host.updates.confirm_ready(request.headers.get("X-Update-Session"))
+
     @app.get("/native/plugins")
     def plugins():
         """列出插件的已保存配置、当前运行版本、等待重启和诊断。"""
         return host.plugins.status()
 
     @app.post("/native/plugins", status_code=201)
-    def install(request: Request, package: Annotated[UploadFile, File()]):
+    def install(request: Request, package: Annotated[UploadFile, File()],
+                confirmation: Annotated[str | None, Form()] = None):
         """接收 multipart package，保存到插件包目录并记录 request 操作。"""
         op = operation_for(request)
         def save():
             try:
-                manifest = host.plugins.install(package.file)
+                manifest = host.plugins.install(package.file, op.id, confirmation)
             except (BadZipFile, OSError, ValueError) as error:
                 raise HostError("invalid_package", "本地插件包或清单无效") from error
             return {"operation_id": op.id, "id": manifest.id, "version": manifest.version,

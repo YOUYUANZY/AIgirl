@@ -1,8 +1,0 @@
-{
-  "id": "tool_manager",
-  "title": "工具管理",
-  "version": "1.0.4",
-  "host_api": 1,
-  "requires": ["page", "tool_catalog", "tool_config"],
-  "frontend": "ui/index.html"
-}
