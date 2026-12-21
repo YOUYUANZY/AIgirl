@@ -130,6 +130,7 @@ MANIFESTS = {"plugins": "catalog.v1.json", "app": "app.v1.json"}
 
 class Attachment(BaseModel):
     model_config = ConfigDict(strict=True)
+    id: Positive | None = None
     name: str
     size: Positive
     digest: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
@@ -248,7 +249,7 @@ class Distribution:
             return "此插件仅兼容早于 " + item["max_app"] + " 的本体"
         return None
 
-    def url(self, kind, item=None):
+    def url(self, kind, item=None, *, release: Release | None = None):
         feed = self.settings[kind + "_url"]
         address = urlsplit(feed)
         local = address.scheme == "http" and address.hostname == "127.0.0.1"
@@ -257,21 +258,29 @@ class Distribution:
             raise HostError("distribution_source", "分发地址与官方来源不匹配。", 400)
         if item is None:
             return feed
+        if release is None:
+            release, _ = self._cached(kind)
         tag = f'catalog-v{item["release_revision"]}' if kind == "plugins" else f'v{item["version"]}'
-        return self._asset_url(kind, tag, package_name(kind, item))
+        if release is None or release.tag_name != tag:
+            raise HostError("distribution_tag", "发行版本已变化，请刷新后重试。", 409)
+        name = package_name(kind, item)
+        release.match(name, item["bytes"], item["sha256"])
+        return self._asset_url(kind, release.attachment(name))
 
-    def _asset_url(self, kind, tag, name):
+    def _asset_url(self, kind, asset: Attachment):
         feed = self.url(kind)
         if feed.startswith("http://"):
-            return urljoin(feed, name)
-        return f"https://github.com/{SOURCES[kind]}/releases/download/{tag}/{name}"
+            return urljoin(feed, asset.name)
+        if asset.id is None:
+            raise HostError("distribution_release", "GitHub 发布信息缺少附件编号。", 422)
+        return urljoin(feed, f"assets/{asset.id}")
 
     def _read(self, url, limit, consume, check):
         try:
-            remote = url.startswith("https://github.com/")
+            remote = url.startswith("https://api.github.com/") and "/releases/assets/" in url
             headers = {"Accept-Encoding": "identity"}
             if url.startswith("https://api.github.com/"):
-                headers["Accept"] = "application/vnd.github+json"
+                headers["Accept"] = "application/octet-stream" if remote else "application/vnd.github+json"
             with httpx.Client(timeout=self.settings["timeout_seconds"], trust_env=False, headers=headers) as client:
                 for _ in range(4):
                     check()
@@ -305,13 +314,16 @@ class Distribution:
         return self.cache / (kind + ".json")
 
     def cached(self, kind):
+        return self._cached(kind)[1]
+
+    def _cached(self, kind):
         path = self.path(kind)
         if not path.is_file():
-            return None
+            return None, None
         try:
             data = json.loads(path.read_bytes(), object_pairs_hook=_unique)
             release = Release.parse(data["release"], kind)
-            return release.check_manifest(canonical(data["manifest"]), kind)
+            return release, release.check_manifest(canonical(data["manifest"]), kind)
         except (OSError, KeyError, TypeError, ValueError, RecursionError) as error:
             raise HostError("distribution_cache", "读取已验证清单失败。", 500) from error
 
@@ -326,9 +338,9 @@ class Distribution:
 
     def refresh(self, kind, check=lambda: None, *, on_request=lambda url: None):
         release = self._release(kind, self.url(kind), check, on_request)
-        name = MANIFESTS[kind]
-        url = self._asset_url(kind, release.tag_name, name)
-        limit = min(release.attachment(name).size, self.settings["manifest_bytes"])
+        asset = release.attachment(MANIFESTS[kind])
+        url = self._asset_url(kind, asset)
+        limit = min(asset.size, self.settings["manifest_bytes"])
         raw = bytearray()
         on_request(url)
         self._read(url, limit, raw.extend, check)
@@ -356,15 +368,17 @@ class Distribution:
             if original == revision:
                 continue
             tag = f"catalog-v{original}"
-            if tag not in releases:
+            if original not in releases:
                 url = urljoin(self.url("plugins"), "tags/" + tag)
                 release = self._release("plugins", url, check, on_request)
                 if release.tag_name != tag:
                     raise HostError("distribution_tag", "插件原始版本标签不符。", 422)
-                releases[tag] = release
-            releases[tag].match(package_name("plugins", item), item["bytes"], item["sha256"])
+                releases[original] = release
+            releases[original].match(package_name("plugins", item), item["bytes"], item["sha256"])
+        return releases
 
-    def download(self, kind, item, dest: Path, *, progress=lambda received, total: None, check=lambda: None):
+    def download(self, kind, item, dest: Path, *, release: Release | None = None,
+                 progress=lambda received, total: None, check=lambda: None):
         total = item["bytes"]
         if total > self.settings["plugin_bytes" if kind == "plugins" else "app_bytes"]:
             raise HostError("distribution_size", "安装包超过配置的大小限制。", 413)
@@ -375,7 +389,7 @@ class Distribution:
                 digest.update(chunk)
                 progress(file.tell(), total)
 
-            self._read(self.url(kind, item), total, consume, check)
+            self._read(self.url(kind, item, release=release), total, consume, check)
             if file.tell() != total or digest.hexdigest() != item["sha256"]:
                 raise HostError("distribution_integrity", "安装包大小或摘要与发布清单不符。", 422)
         check()

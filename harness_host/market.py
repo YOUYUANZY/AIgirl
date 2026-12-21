@@ -136,17 +136,19 @@ class Market:
 
         folder = None
         try:
-            self.source.check_previous(selection.revision, items, lambda: self.host._check_cancel(op.id),
-                                       lambda url: self.host.event(op.id, "host", "distribution_stage",
-                                                                   {"stage": "package_release", "url": url}))
+            previous = self.source.check_previous(
+                selection.revision, items, lambda: self.host._check_cancel(op.id),
+                lambda url: self.host.event(op.id, "host", "distribution_stage",
+                                            {"stage": "package_release", "url": url}))
             folder = Path(mkdtemp(dir=self.source.cache, prefix="plugins-"))
             for item in items:
+                release = previous.get(item["release_revision"])
                 self.host.event(op.id, "host", "distribution_stage", {
                     "stage": "download", "id": item["id"], "version": item["version"],
-                    "url": self.source.url("plugins", item), "revision": selection.revision,
+                    "url": self.source.url("plugins", item, release=release), "revision": selection.revision,
                 })
                 dest = folder / (item["id"] + ".zip")
-                self.source.download("plugins", item, dest, progress=progress,
+                self.source.download("plugins", item, dest, release=release, progress=progress,
                                      check=lambda: self.host._check_cancel(op.id))
                 packages.append((dest, item))
                 completed += item["bytes"]
