@@ -43,7 +43,7 @@ $package = Read-Host 'Path to plugin ZIP'
 curl.exe --form "package=@$package" "$base/native/plugins"
 ```
 
-The host extracts the files under `plugins/` in the data directory and saves the configuration for the next launch using the manifest ID and installation slot. The 201 response includes `operation_id`, `id`, `version`, and `host_api`.
+The host extracts the files under `plugins/` in the data directory and saves the configuration for the next launch using the manifest ID and installation slot. The 201 response includes `operation_id`, `id`, `version`, and `host_api`. Activation on restart requires plugin API v2 and the declared capabilities. The installed list shows why a v1 package could not start.
 
 A damaged ZIP, an invalid manifest, a Python component targeting an incompatible environment, or a missing declared file returns 400 `invalid_package`. The previous configuration stays in place.
 
@@ -60,13 +60,13 @@ The built-in `market` plugin can be disabled but cannot be replaced or removed. 
 
 ## Marketplace and desktop updates
 
-The following endpoints are under `/native`. They do not call a model. `GET /native/status` includes `market_url` (null when inactive), `app_version`, `build_kind` (`development` or `release`), `platform` and `managed`. Only managed instances support application updates. Write requests use the standard operation headers.
+The following endpoints are under `/native`. `GET /native/status` includes `market_url` (null when inactive), `app_version`, `build_kind` (`development` or `release`), `platform` and `managed`. Only managed instances support application updates. Write requests use the standard operation headers.
 
 | Endpoint | Request and result |
 | --- | --- |
 | `GET /market` | Cached snapshot with `revision`, `checked_at`, `warning`, and `items`. An empty cache has revision 0. Each item includes ID, version, size in bytes, SHA-256, token, source URL, requirements, running and installed versions, origin, enabled and restart state, action and reason. Actions are `install`, `update`, `installed`, or `blocked`. `release_revision` identifies the original catalog release containing the ZIP. |
 | `POST /market/refresh` | No body. Check the latest immutable release in the official plugin repository, verify the size and SHA-256 of `catalog.v1.json`, and return the cached snapshot with `operation_id`. A failed refresh preserves the previous cache. |
-| `POST /market/install` | Send `revision`, `confirmed:true` and 1–64 distinct `items`, each containing only `id`, `version`, `sha256`, `token` from the snapshot. Returns `operation_id` and `installed`. The host checks the original release for each `release_revision` and verifies every package before atomic registration. Activation is per plugin after restart. |
+| `POST /market/install` | Send `revision`, `confirmed:true` and 1–64 distinct `items`, each containing only `id`, `version`, `sha256`, `token` from the snapshot. Returns `operation_id` and `installed`. The host checks the original release for each `release_revision` and verifies every package before registering the packages in that request atomically. The desktop market sends one request per plugin in sequence. Cancelling or failing a later request preserves previous installations. Activation is per plugin after restart. |
 | `GET /distribution/progress/{operation_id}` | Downloaded bytes in `received` and `total` (null when unknown). Use `POST /native/operations/{operation_id}/cancel` before commit to request cancellation. |
 | `GET /updates` · `POST /updates/check` | Read local state or check the application repository’s latest immutable release and verify `app.v1.json` and the update package metadata. No body. Returns `managed`, `version`, `latest`, `revision`, `changes`, `bytes`, `ready`, `blockers` and `message`. |
 | `POST /updates/download` | Send `revision`, `version`, `confirmed:true` to stage the verified full package and return update state. |
@@ -114,3 +114,17 @@ A `session_job` belongs to the companion bound by the host. Its operation target
 Background jobs cannot publish messages. Requests, tools, and usage from a plugin's model subturns belong to the parent operation. They do not create a separate chat input. A plugin page can use the data and command endpoints above to show progress and drafts.
 
 For plugin development, see the [plugin SDK](../sdk/README.md). For uploads and thumbnails, see [Manage library assets](media.md#manage-library-assets).
+
+## Event turn permissions
+
+**`POST /native/sessions/{session}/event-turns/{plugin}`** manages registered jobs for one companion. You cannot initiate a chat through this endpoint.
+
+- Send `action: "preview"`, short job names in jobs, role (default native), and optionally tools, limits and resident. Omit tools to consider all available tools. The response contains scope, revision, preview, grants and paused. No drafts, variable writes or timeline writes are involved.
+- Show the effective scope and limits. Send the same settings with `action: "enable"`, a nonempty jobs array, revision and `confirmed: true`. Setting resident to true also enables tray mode. Reauthorizing replaces the previous permission and evidence. Each job has optional nonnegative daily limits for attempts, contacts and media. Null means unlimited. Count the first dispatch, the first published message and each media message respectively, using local calendar days.
+- Use disable with a nonempty jobs array to revoke those permissions. Pause and resume apply to all event permissions on this instance. They change the execution revision while retaining valid unused evidence. Writes use the operation headers and return current grants, paused and a null preview. Check 404 offer_missing and 422 for invalid jobs or arguments. Preview again on 409 grant_conflict. Restart to apply pending changes on plugin_changed.
+
+A session control command at `POST /native/commands/{name}` may pass confirm_basis set to true and a basis_summary of 1 to 500 characters after the user confirms a specific action. Missing confirmation or permission yields basis_required or basis_unavailable. Control commands cannot publish messages.
+
+A `turn-job/{plugin}.{job}` result gives request_id, decision and reply_operation_id. Decisions are accepted, busy, stale, early, expired, revoked, basis_invalid, configuration, limit and interrupted. Follow the accepted operation to `event_reply`. Its result includes trigger, request_id, job, job_operation_id, dispatched, silent, first_message_id, first_ordinal, assistant_ids, published_count and finally finished_at and reason. A dispatch can still have unknown delivery or cost.
+
+**`GET /native/event-turns`** returns resident, paused and unread, with the latest unread event message_id and session_id per companion. **`POST /native/event-turns`** accepts one boolean setting (resident or paused) or a session_id and message_id pair. The read marker only advances. Success returns the same fields as GET. Invalid combinations return 422 and missing or unrelated messages return 404.

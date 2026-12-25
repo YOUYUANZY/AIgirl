@@ -265,7 +265,8 @@ class CompatibleChatFactory:
 
     @property
     def protocol(self):
-        return reasoning_protocol(self.settings.get("base_url"), self.settings.get("reasoning_protocol", "auto"))
+        return reasoning_protocol(self.settings.get("base_url"), self.settings.get("reasoning_protocol", "auto"),
+                                  self.settings.get("name") or "")
 
     def __call__(self):
         # 凭据与配置仅在真实模型客户端创建时读取。
@@ -277,20 +278,23 @@ class CompatibleChatFactory:
         key = self.instance_key.get_secret_value() if self.instance_key is not None else read_model_key(self.root, key_name)
         if not key:
             raise ValueError(f"缺少模型连接变量 {key_name}")
+        protocol = self.protocol
+        if protocol in NATIVE_ADAPTERS and not settings.get("base_url"):
+            raise HostError("model_configuration", "请先配置模型服务的 API 根地址", 409)
         # 通过 SDK 支持的 HTTP 客户端记录发送地址，沿用显式代理选项。
         if self.http_client is None:
             proxy = os.environ.get("OPENAI_PROXY") or None
             self.http_client = DefaultHttpxClient(proxy=proxy, follow_redirects=False,
                                                  event_hooks={"request": [self._record_request], "response": [guard_visual_redirect]})
-        if self.protocol in NATIVE_ADAPTERS:
-            return NativeChatModel(protocol=self.protocol, model_name=model, api_key=key, client=self.http_client,
+        if protocol in NATIVE_ADAPTERS:
+            return NativeChatModel(protocol=protocol, model_name=model, api_key=key, client=self.http_client,
                                    base_url=settings["base_url"].rstrip("/"), timeout=settings["timeout_seconds"],
                                    max_tokens=settings.get("max_output_tokens"))
+        # 路由由连接配置决定，不让 SDK 再按中转商的模型名（如含 codex）改变协议。
         return ReasoningChatOpenAI(model=model, api_key=key, base_url=settings.get("base_url") or None,
                                    timeout=settings["timeout_seconds"], max_retries=0,
                                    max_tokens=settings.get("max_output_tokens"), openai_proxy=None,
-                                   http_client=self.http_client, replay_protocol=self.protocol,
-                                   use_responses_api=None if self.protocol == "compatible" else False)
+                                   http_client=self.http_client, replay_protocol=protocol, use_responses_api=False)
 
     def close(self):
         client, self.http_client = self.http_client, None

@@ -122,12 +122,38 @@ class Invoke(BaseModel):
     message_id: UUID
 
 
+class EventLimits(StrictRecord):
+    attempts: int | None = Field(default=None, ge=0)
+    contacts: int | None = Field(default=None, ge=0)
+    media: int | None = Field(default=None, ge=0)
+
+
+class EventPermission(StrictRecord):
+    action: Literal["preview", "enable", "disable", "pause", "resume"]
+    jobs: list[str] = Field(default_factory=list)
+    role: str = "native"
+    limits: EventLimits = Field(default_factory=EventLimits)
+    tools: list[str] | None = None
+    revision: str | None = None
+    confirmed: bool = False
+    resident: bool = False
+
+
+class EventSetting(BaseModel, extra="forbid"):
+    paused: bool | None = Field(default=None, strict=True)
+    resident: bool | None = Field(default=None, strict=True)
+    session_id: UUID | None = None
+    message_id: UUID | None = None
+
+
 class CommandRequest(BaseModel):
     """从原生入口调用作用域已登记的插件命令。"""
 
     session_id: UUID | None = None
     message_id: UUID | None = None
     arguments: dict = Field(default_factory=dict)
+    confirm_basis: bool = Field(default=False, strict=True)
+    basis_summary: str | None = Field(default=None, max_length=500)
 
 
 class HistoryRead(HistoryQuery):
@@ -228,7 +254,7 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
             await run_in_threadpool(host.models.close)
             runtime_log("INFO", "HOST_STOPPED", "宿主已停止", component="host.lifecycle")
 
-    app = FastAPI(title="AIgirl Harness Native", version=str(HOST_API_VERSION), lifespan=lifespan)
+    app = FastAPI(title="AIgirl Harness Native", version="1", lifespan=lifespan)
     app.state.host = host
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     app.mount("/native/ui", StaticFiles(directory=WEB), name="native-ui")
@@ -521,6 +547,43 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
         return host.interactive.accept(op, text=body.text, role=body.role,
                                        expect_interactive=body.expect_interactive, reply_to=body.quote_id, image_ref=body.image_ref(host))
 
+    @app.get("/native/event-turns")
+    def event_settings():
+        return host.event_turns.state()
+
+    @app.post("/native/event-turns")
+    def set_event_settings(body: EventSetting, request: Request):
+        op = operation_for(request, body.session_id.hex if body.session_id else None)
+
+        def apply():
+            if body.model_fields_set == {"paused"} and body.paused is not None:
+                host.event_turns.pause(body.paused)
+            elif body.model_fields_set == {"resident"} and body.resident is not None:
+                host.event_turns.set_resident(body.resident)
+            elif body.model_fields_set == {"session_id", "message_id"} and body.session_id and body.message_id:
+                host.event_turns.mark_read(body.session_id.hex, body.message_id.hex)
+            else:
+                raise HostError("event_control_invalid", "每次只能更改一项设置或确认一条已读消息", 422)
+            return host.event_turns.state()
+
+        return host.operate(op, apply, serial=False, replay=True)
+
+    @app.post("/native/sessions/{session}/event-turns/{plugin}")
+    def event_permission(session: UUID, plugin: str, body: EventPermission, request: Request):
+        if body.action == "preview":
+            return host.event_turns.control(session.hex, plugin, body)
+        op = operation_for(request, session.hex)
+        def apply():
+            host.event_turns.control(session.hex, plugin, body)
+            # 操作详情是同伴侣下多个扩展共享的审计记录，不持久化授权凭据。
+            return {"action": body.action, "jobs": body.jobs, "plugin": plugin}
+
+        receipt = host.operate(op, apply, serial=False, replay=True)
+        if receipt != {"action": body.action, "jobs": body.jobs, "plugin": plugin}:
+            raise HostError("operation_conflict", "此编号已用于其他授权操作", 409)
+        return {"grants": host.event_turns.grants(host.plugins.active[plugin], session.hex),
+                "preview": None, "paused": host.event_turns.paused()}
+
     @app.get("/native/sessions/{session}/reply-state")
     def reply_state(session: UUID):
         return host.interactive.state(session.hex)
@@ -671,7 +734,9 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
 
     @app.post("/native/updates/ready")
     def update_ready(request: Request):
-        return host.updates.confirm_ready(request.headers.get("X-Update-Session"))
+        result = host.updates.confirm_ready(request.headers.get("X-Update-Session"))
+        host.event_turns._desktop("desktop_settings")
+        return result
 
     @app.get("/native/plugins")
     def plugins():
@@ -707,12 +772,14 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
         def save():
             try:
                 host.plugins.configure(name, enabled)
+                if not enabled:
+                    host.event_turns.disabled(name)
             except LookupError as error:
                 raise HostError("plugin_missing", str(error), 404) from error
             except ValueError as error:
                 raise HostError("project_plugin", str(error), 409) from error
             return {"operation_id": op.id, "id": name, "enabled": enabled, "restart_required": True}
-        return host.operate(op, save)
+        return host.operate(op, save, serial=False)
 
     @app.get("/native/plugins/{name}/assets/{slot}/{path:path}", include_in_schema=False)
     def plugin_asset(name: str, slot: str, path: str):
@@ -744,8 +811,14 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
         """以 request 指定的操作调用插件命令 name，目标和参数来自 body。"""
         op = operation_for(request, body.session_id.hex if body.session_id else None)
         message = body.message_id.hex if body.message_id else None
-        return host.operate(op, lambda: host.command(op, name, body.arguments, message),
-                            replay=True, cancellable=True)
+        owner, _, key = name.partition(".")
+        plugin = host.plugins.active.get(owner)
+        spec = plugin and plugin.registry.commands.get(key)
+        control = bool(spec and spec.control)
+        if body.confirm_basis and (not control or not (body.basis_summary or "").strip()):
+            raise HostError("basis_required", "需要确认具体的会话操作", 422)
+        return host.operate(op, lambda: host.command(op, name, body.arguments, message, confirm_basis=body.confirm_basis),
+                            replay=True, cancellable=True, serial=not control)
 
     @app.get("/native/operations")
     def operations(response: Response, query: Annotated[OperationRead, Query()]):

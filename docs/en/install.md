@@ -2,24 +2,60 @@
 
 [简体中文](../install.md)
 
-Choose the Windows x64 installer with the built-in market from the [release page](https://github.com/YOUYUANZY/AIgirl/releases/latest). Install in an empty folder. Setup includes Python and may download WebView2. Start **AIgirl.exe**. This edition uses a separate data folder and skips previous installations.
+[First installation](#first-installation) · [Upgrading](#upgrade-from-an-earlier-version) · [Plugins](#install-plugins) · [Tray and check-ins](#keep-aigirl-running-when-you-close-the-window) · [Backups](#backup-and-uninstall)
 
-## Install the app and add plugins
+## First installation
 
-Open **插件 → 发现** (Discover) to browse, select and confirm plugins. On first entry and on refresh, the host checks the latest immutable release in the [official plugin repository](https://github.com/YOUYUANZY/AIgirl-plugins/releases/latest). It verifies file sizes and SHA-256 digests. If refresh fails, the previous verified catalog remains available. The host validates every selected package before registering the group. Restart and check the running versions in **已安装** (Installed). **更新** lists compatible updates. Disabled plugins stay disabled. Installing packages and checking updates makes no model calls.
+1. Download the Windows x64 installer `AIgirl-<version>-Setup.exe` from the [release page](https://github.com/YOUYUANZY/AIgirl/releases/latest). Run it and choose an empty folder. Setup includes Python and the plugin marketplace. It downloads WebView2 from Microsoft if needed.
+2. Open **AIgirl.exe** in the installation folder. Under **设置 → 默认模型** (Settings → Default model), enter your [API base URL, key and model ID](models.md). Click **保存为默认模型** (Save as default). If you use a cloud service, review which provider receives your chat and how it charges for requests.
+3. Click **＋ 新建** (New) next to **我的伴侣** (My companions) and enter a name. Try sending a text message with **Ctrl + Enter**. Press **Enter** for a new line. With a picture attached, use **Enter** to send and **Shift + Enter** for a new line.
 
-In **已安装 → 从本地 ZIP 安装**, select a single trusted ZIP. Extract the outer offline collection first. Plugins can execute code as the current user. Changing sources gives the new code access to the same plugin's data. Removing a package keeps its data and published media. Installed remains available when the market is disabled. Supply your own local voice models. See the [voice guide](voice/README.md).
+Open **聊天设置** (Chat settings) in the upper right of the conversation to see this companion's model and preset. Change the avatar under **设置 → 头像** and the background under **设置 → 外观**.
 
-## Update the app
+## Upgrade from an earlier version
 
-In **设置 → 关于与更新**, check for updates, review compatibility and download. Save drafts and let active work finish before confirming a restart. Apply pending plugin changes first. The launcher checks and backs up business data under `updates/backups`, then verifies the candidate window and previously active plugins. Allow disk space and protect these private backups. Source builds cannot update themselves. To move from 1.0.x to 1.1.0, run the new installer once. Subsequent updates use the latest immutable release in the application repository.
+**AIgirl 1.2.0 uses plugin API v2. It cannot run v1 plugins.** Files that plugins saved in their own directories stay in place. The new version doesn't automatically import settings and other key-value data that plugins stored in the old host database. **Before disabling any plugins**, do the following in the old app.
 
-## Start your first conversation
+- In **预设** (Presets), select each custom preset, click **导出 JSON** (Export JSON) and check that the file was saved. The export excludes persistent variables. Save any current values you want to keep separately.
+- Copy your custom text from **技能** (Skills) to a local file.
+- In **语音** (Voice), note the transcription model, each companion's voice and the synthesis settings.
 
-1. Open **设置 → 默认模型** (Settings → Default model). Enter your [API base URL, key, and model ID](models.md) and save. The new integrations in 1.0.1 are experimental. Try a short text message first.
-2. Click **＋ 新建** (New) next to **我的伴侣** (My companions). Enter a name and confirm.
-3. Press **Ctrl + Enter** to send a message. By default the app waits 0.8 seconds after your last message so you can send several in quick succession. Adjust the delay in **设置 → 聊天节奏** (Settings → Chat timing).
-4. Change the avatar under **设置 → 头像** and the background under **设置 → 外观**. Open **聊天设置** (Chat settings) at the top right of the chat to see which model this companion uses.
+Then upgrade in this order.
+
+1. Save your work, let active tasks finish and quit AIgirl completely. [Back up the entire data folder](#backup-and-uninstall) and any external resources you use.
+2. Reopen the old version. Disable older plugins under **插件 → 已安装** (Plugins → Installed). Leave the built-in marketplace enabled. It updates with the app. Quit and reopen AIgirl to apply the changes.
+3. **From 1.1.x**, open **设置 → 关于与更新** (Settings → About and updates). Click **检查更新** (Check for updates), **下载更新** (Download), then **重启并更新** (Restart and update). Resolve any compatibility warnings first. **From 1.0.x**, quit the old version, run the [new installer](https://github.com/YOUYUANZY/AIgirl/releases/latest) and choose an empty folder.
+4. In the new app, update the official plugins you need under **插件 → 更新** (Plugins → Updates). For a local ZIP, get a v2-compatible package from the author and import it under **已安装**. Disabled plugins stay disabled after an update. Turn the ones you need back on, then quit and reopen AIgirl.
+5. Check the running versions under **已安装**. Leave plugins disabled if no compatible version is available.
+6. In Presets, use **导入 JSON** (Import JSON) to load each draft, save it and select it again for each companion. Restore your saved variables and custom skill text, configure Voice again and review your plugin settings.
+
+If a chat still points to a missing preset, open 聊天设置 (Chat settings) and click 切回基础编排 (Use the basic layout) to keep chatting. Apply the saved preset again after importing it.
+
+For future app updates, use **设置 → 关于与更新**. The updater backs up app data under `updates/backups` in your data folder, then checks the new window and previously active plugins. Allow disk space and keep those backups private. Source builds cannot update themselves.
+
+## Install plugins
+
+- **Online.** Search under **插件 → 发现** (Plugins → Discover), review the requirements, select plugins and click **安装所选** (Install selected). AIgirl downloads and installs one plugin at a time. A cancellation or failure stops later downloads. Packages already saved stay in place. You can retry the items still selected.
+- **Offline.** Select one ZIP under **插件 → 已安装 → 从本地 ZIP 安装** and click **安装或更新** (Install or update). If you downloaded a collection, extract the outer archive first. For local speech models, see [Voice setup](voice/README.md).
+- **Enable, disable or uninstall.** Quit and reopen AIgirl to apply changes. Under **已安装**, check the source, running version and status. Disabling or removing a plugin keeps its data and published media, immediately revokes its permission to initiate conversations and asks dependent proactive replies to stop. Grant permission again if you re-enable it.
+
+Plugins can execute code with your Windows account's permissions. A package from a different source with the same ID can read the previous plugin's data. Only install packages you trust.
+
+On your first visit to Discover or Updates after launch, AIgirl fetches the catalog from the [official plugin repository](https://github.com/YOUYUANZY/AIgirl-plugins/releases/latest) and checks that GitHub has locked the release. It verifies download sizes and SHA-256 digests during installation. A failed refresh leaves the previous verified catalog in place. You can still manage local plugins under **已安装** with the marketplace disabled.
+
+## Keep AIgirl running when you close the window
+
+Closing the window exits by default. In **设置 → 关于与更新**, enable **关闭窗口时留在托盘** to keep AIgirl in the Windows notification area. Closing the window then keeps chat drafts, discards recordings you haven't submitted, pauses playback and clears unsaved API keys. Transcriptions already submitted, replies and authorized background tasks may continue and incur charges.
+
+Click the tray icon to restore the window. A fresh installation also lets you double-click AIgirl.exe to reopen it. Online updates keep the original launcher, so use the tray icon if you have an older installation. To quit completely, save your drafts, right-click the tray icon and choose **彻底退出** (Quit). Unsaved drafts are lost on exit.
+
+### Proactive conversations (experimental)
+
+Install [Proactive conversations](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/proactive.md), select a companion and open **插件 → 主动会话**. Choose an interactive chat model with tool support. Occasional check-ins and contact at agreed times require separate permissions. Both are off by default. Click **预览并开启** (Preview and enable) to check the model, tools and services that will receive data. You can set daily limits on attempts, conversations started and media sent. Blank means unlimited.
+
+- Granting permission also keeps AIgirl in the tray when you close the window. At the scheduled time, the model uses your conversation to decide whether to speak. You may still be charged if it stays silent.
+- Set quiet hours for a companion or right-click the tray icon and select **暂停主动会话** (Pause proactive conversations) to pause all companions' check-ins and appointments. The pause survives restarts. Ordinary chats and other tasks continue.
+- A companion can miss an appointment if busy, if the app has quit or if the computer is asleep or off. Expired appointments are skipped. Set a separate alarm for important reminders.
 
 ## Backup and uninstall
 

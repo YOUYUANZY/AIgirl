@@ -19,23 +19,28 @@ from .context_window import AmbiguousQuote, QuoteTarget
 from . import image_inputs
 from .models import PUBLIC_HISTORY_PREFIX
 from .prompt_files import DELIVERY
+from .prompt_tags import block
 from .visual_inputs import READ_IMAGE
 from .reply_store import ReplyStore
 from .sdk import Context, ImageCandidate, MEDIA_TYPES
 from .store import encode
 from .tool_calls import terminating_receipt
 from .turn_policy import effective_generation, reply_delivery, resolve_policy
-from .turns import MAIN_STEP_RESERVE, prepare_turn, uses_public_history
+from .turns import MAIN_STEP_RESERVE, prepare_turn, turn_execution, uses_public_history
 
 
-SEND_TEXT_FORMAT = '发一条用 {"text":"到家了。"}。想分开发几条，调用一次 send_text，例如 {"messages":["到家了。","你呢？"]}。'
+SEND_TEXT_FORMAT = '单独调用 send_text。发一条用 {"text":"到家了。"}，一次发多条用 {"messages":["到家了。","你呢？"]}。'
+
+
+def delivery_notice(text: str) -> SystemMessage:
+    return SystemMessage(content=block("delivery", text))
 
 
 class SendText(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    text: StrictStr = Field(default_factory=str, description="一条消息的正文，换行只分段。与 messages 二选一。")
+    text: StrictStr = Field(default_factory=str, description="单条正文，换行只分段。")
     messages: list[StrictStr] = Field(default_factory=list, min_length=1,
-                                      description="按发送顺序填写，每个元素是一个独立气泡的正文字符串。与 text 二选一。")
+                                      description="按顺序发送，每项一个独立气泡。与 text 二选一。")
     finish: StrictBool = True
 
     @model_validator(mode="after")
@@ -56,7 +61,10 @@ def model_receipt(receipt, name, arguments):
 
 
 class QuotedSendText(SendText):
-    reply_to: StrictStr | None = Field(default=None, description="可省略。current 引用当前输入；text:原文片段 引用本步唯一匹配；歧义时按提示选 pick:组:序号；id:标识 用于本轮发送回执。")
+    reply_to: StrictStr | None = Field(default=None, description=(
+        "分条时仅首条带引用。current 指当前输入，text:原文片段 须本步唯一，歧义按提示选 pick:组:序号。"
+        "id:标识 可引用本轮发送回执中的任一消息。"
+    ))
 
 
 class SendMedia(BaseModel):
@@ -72,14 +80,13 @@ def native_send():
 SEND_TOOLS = {
     "send_text": StructuredTool(
         name="send_text", args_schema=SendText, func=native_send, metadata={"title": "发送文字"},
-        description=(SEND_TEXT_FORMAT + "每条可单独引用，对方接话会撤掉余项。text 字段内的换行只分段。"
-                     "通常省略 finish，发完还想继续说或办事才填 finish=false。工具调用附带的正文只记日志。"),
+        description=(SEND_TEXT_FORMAT + "对方接话即停发余下消息。默认结束本轮，继续时设 finish=false。"
+                     "工具调用附带的正文只记日志。"),
     ),
     "send_media": StructuredTool(
         name="send_media", args_schema=SendMedia, func=native_send, metadata={"title": "发送媒体"},
-        description="把图片或语音作为一条媒体消息立即发给对方。ref 填本轮媒体工具回执中要分享的那一项。"
-                    "通常省略 finish；还想配文字或继续分享时设 finish=false，收到回执后再决定下一步。"
-                    "每次单独调用。",
+        description="单独调用，立即发送一张图或一段语音。ref 取自本轮媒体回执，只能发一次。"
+                    "默认结束本轮，想继续则填 finish=false 并等回执。",
     ),
 }
 
@@ -105,6 +112,7 @@ class ReplyConfiguration:
     preference_revision: int
     prompt_view: dict | None
     tool_snapshot: tuple
+    trigger: str = "normal"
 
 
 def interactive_capability(model_id, spec):
@@ -204,7 +212,8 @@ class InteractiveReplies:
         self._notices = ThreadPoolExecutor(max_workers=1, thread_name_prefix="harness-notices")
         self._closed = False
 
-    def configuration(self, session, role_id, *, preview=False, assembly=None, allow_text=False, expect_interactive=False):
+    def configuration(self, session, role_id, *, preview=False, assembly=None, allow_text=False, expect_interactive=False,
+                      trigger="normal", allowed_tools=None, allowed_external=None, providers=None):
         host = self.host
         with host.chat_model_lock:
             snapshot = host.models.snapshot()
@@ -216,15 +225,30 @@ class InteractiveReplies:
                 raise HostError("chat_delivery_changed", "聊天模式已更新，请重发这条消息", 409)
             raise HostError(capability["reason"], "请为所选角色配置声明支持工具的聊天模型", 409)
         selection = host.store.turn_policy(session) if assembly is None else assembly.model_dump()
+        active = dict(host.plugins.active)
+        if trigger == "event":
+            live = {row["id"]: row["desired"] for row in host.store.plugin_rows() if row["enabled"]}
+            active = {name: plugin for name, plugin in active.items() if live.get(name) == plugin.slot
+                      and (providers is None or providers.get(name) == plugin.slot)}
+            option = snapshot.options.get(model_id)
+            if (option and option.source == "plugin" and model_id.partition(".")[0] not in active
+                    or selection and selection.get("policy") and selection["policy"].partition(".")[0] not in active
+                    or role_id != "native" and role_id.partition(".")[0] not in active):
+                raise HostError("event_provider_unavailable", "本次授权的模型、角色或预设来源已变更", 409)
         policy = resolve_policy(host, session, selection, draft=assembly.draft if assembly else None,
-                                role_id=role_id, delivery="interactive")
+                                role_id=role_id, delivery="interactive", trigger=trigger)
         revision, layers = host.tool_config.read(session)
-        rows = host.tool_config.resolve(revision, layers, session, role_id, "interactive", model)
+        if trigger == "event":
+            names = {key for key, spec in host.tool_config.directory_for(revision).definitions.items()
+                     if spec.owner == "host" or spec.owner in active}
+            allowed_tools = names if allowed_tools is None else names & allowed_tools
+        rows = host.tool_config.resolve(revision, layers, session, role_id, "interactive", model,
+                                        trigger=trigger, allowed_tools=allowed_tools, allowed_external=allowed_external)
         reply_delivery(policy, can_send_text=rows.get("send_text", {}).get("available", False))
         prompt_view = host.chat_prompt.view() if capability["available"] else None
-        return ReplyConfiguration(snapshot, role_id, role, model_id, model, use_id, dict(host.plugins.active),
+        return ReplyConfiguration(snapshot, role_id, role, model_id, model, use_id, active,
                                   policy, effective_generation(policy, model, reasoning), preference["revision"],
-                                  prompt_view, (revision, rows))
+                                  prompt_view, (revision, rows), trigger)
 
     def bind_model(self, operation, option, reasoning):
         with self._lock:
@@ -267,6 +291,10 @@ class InteractiveReplies:
                     receipt, fresh, starts_reply = accepted
                     if fresh:
                         if starts_reply:
+                            for key in self._workers:
+                                row = self.store.control(key)
+                                if row and row["cancel_requested"] and row["session"] == operation.session:
+                                    self.wake_cancelled(key)
                             self.bind_reply_model(receipt["reply_operation_id"], config)
                             self._start(receipt["reply_operation_id"], config)
                         if "message_id" in receipt:
@@ -295,7 +323,15 @@ class InteractiveReplies:
         worker = Thread(target=self._work, args=(identifier, config, timing), name="harness-reply", daemon=True)
         self._pacing[identifier] = timing
         self._workers[identifier] = worker
-        worker.start()
+        try:
+            worker.start()
+        except Exception:
+            self._workers.pop(identifier)
+            self._pacing.pop(identifier)
+            self._applied.pop(identifier, None)
+            self.host.models.release_reply(identifier)
+            self.store.fail(identifier, "thread_start_failed", 0)
+            raise
 
     def _work(self, identifier, config, timing):
         try:
@@ -313,16 +349,19 @@ class InteractiveReplies:
                 self._applied.pop(identifier, None)
                 self._workers.pop(identifier)
                 self._pacing.pop(identifier)
+            self.host.jobs.changed.set()
 
     def _execute(self, row, config, timing):
         from .service import Operation
 
         host = self.host
         identifier, session = row["id"], row["session"]
-        operation = Operation(identifier, "native_interactive", None, "interactive_reply", session)
+        event = config is not None and config.trigger == "event"
+        operation = (Operation(identifier, "native_event", None, "event_reply", session) if event else
+                     Operation(identifier, "native_interactive", None, "interactive_reply", session))
         started = monotonic()
         turn = None
-        host.event(identifier, "host", "operation_started", {"path": operation.path, "start_message_id": row["start_id"],
+        host.event(identifier, "host", "operation_started", {"path": operation.path, ("job_operation_id" if event else "start_message_id"): row["start_id"],
                    "chat_pacing": timing.settings.model_dump(exclude={"split_lines"})})
         try:
             host._check_cancel(identifier)
@@ -331,27 +370,25 @@ class InteractiveReplies:
                 with host.chat_model_lock:
                     host.models.hold_reply(identifier, config.snapshot)
                 self.bind_reply_model(identifier, config)
-            initial, past = self.store.initial(row)
+            initial, past = (None, []) if event else self.store.initial(row)
             meter = Metering(host.max_steps)
             instance, subturn = host._runner(operation, meter, config.snapshot, config.model_id, config.model,
                                               reserve=MAIN_STEP_RESERVE, default_use=config.use_id)
             model = instance(config.model_id, config.model)
             host.event(identifier, "host", "turn_model_bound", {"role_id": config.role_id, "model_id": config.model_id,
                                                                "use_id": config.use_id})
-            initial_text = "\n".join(p["content"] for p in image_inputs.projected_parts(host, session, initial["parts"], config.model.vision))
-            prepared = self.prepare(session, identifier, initial_text, config, meter, subturn,
-                                    history_upper=initial["ordinal"], input_message=initial, raw_input=initial["original"])
-            turn = prepared.turn
-            run = ReplyRun(self, operation, prepared, initial, past, row, started, timing)
-            owners = {item["tool_id"]: item["owner"] for item in prepared.plan["tools"]}
-            host.event(identifier, "host", "turn_started", {"role": config.role_id, "tool_count": len(prepared.tools)})
-            try:
+            initial_text = None if event else "\n".join(p["content"] for p in image_inputs.projected_parts(host, session, initial["parts"], config.model.vision))
+            with turn_execution(subturn) as bind_runner:
+                prepared = self.prepare(session, identifier, initial_text, config, meter, bind_runner,
+                                        history_upper=row["seen"] if event else initial["ordinal"],
+                                        input_message=initial, raw_input=None if event else initial["original"])
+                turn = prepared.turn
+                run = ReplyRun(self, operation, prepared, initial, past, row, started, timing)
+                owners = {item["tool_id"]: item["owner"] for item in prepared.plan["tools"]}
+                host.event(identifier, "host", "turn_started", {"role": config.role_id, "tool_count": len(prepared.tools)})
                 host._run(identifier, prepared.messages, model, prepared.tools, meter, "host", config.model_id,
                           config.model, tool_owners=owners, use_id=config.use_id, generation=config.generation,
                           interactive=run, images=prepared.images, policy_state=prepared.policy_state, request_window=prepared.window)
-            finally:
-                for context in prepared.contexts.values():
-                    context._set_model_runner(None)
         except Exception as error:
             if isinstance(error, ModelStepLimitError):
                 code = "step_limit"
@@ -370,7 +407,7 @@ class InteractiveReplies:
             return
         result = state["result"]
         if state["status"] == "completed":
-            if result["assistant_ids"]:
+            if not event and result["assistant_ids"]:
                 host.event(identifier, "host", "reply_published", result)
                 host.notify(operation, "reply_published", result, turn=turn)
             host.event(identifier, "host", "operation_completed", {"duration_ms": round((monotonic() - started) * 1000)})
@@ -378,23 +415,25 @@ class InteractiveReplies:
         host.event(identifier, "host", "operation_finished", details)
         host.notify(operation, "operation_finished", details, turn=turn)
 
-    def prepare(self, session, operation, text, config, meter, subturn, *, preview=False, history_upper=None,
+    def prepare(self, session, operation, text, config, meter, bind_runner, *, preview=False, history_upper=None,
                 input_message=None, input_quote=None, raw_input=None):
         if preview:
             history_upper = self.host.store.history_upper(session)
         policy = config.policy
         if policy is not None:
             context = Context(self.host, policy.context._plugin, operation, session, None, "turn_policy",
-                              readonly=True, history_upper=history_upper)
+                              readonly=True, history_upper=history_upper, trigger=config.trigger)
+            context._fact_scope = policy.context._fact_scope
             context.preview_binding = policy.context.preview_binding
             policy = replace(policy, context=context)
         tools = "tools" in config.model.capabilities
         history_projection = self.history_projection(session, history_upper, config) if tools else {}
         return prepare_turn(self.host, session, operation, text, config.role_id, config.role, config.model_id,
-                            config.model, meter, subturn, policy=policy, generation=config.generation,
+                            config.model, meter, bind_runner, policy=policy, generation=config.generation,
                             active=config.active, tool_snapshot=config.tool_snapshot, prompt_view=config.prompt_view,
                             preview=preview, history_upper=history_upper, history_projection=history_projection,
-                            input_message=input_message, delivery="interactive", input_quote=input_quote, raw_input=raw_input)
+                            input_message=input_message, delivery="interactive", trigger=config.trigger,
+                             input_quote=input_quote, raw_input=raw_input)
 
     def history_projection(self, session, upper, config):
         quote = uses_public_history(config.model, config.generation)
@@ -481,7 +520,8 @@ class ReplyRun:
         self.timing = timing
         self.media = {}
         self.preview_receipts = {}
-        self.seen = initial["ordinal"]
+        self.event = initial is None
+        self.seen = row["seen"] if self.event else initial["ordinal"]
         self.initial_ordinal = self.seen
         self.latest_user = initial
         self.input_source = None
@@ -490,13 +530,12 @@ class ReplyRun:
         if row["previous"]:
             tools = self.store.recovery_context(row)
             bubbles = [item["id"] for item in past if item["role"] == "assistant"]
-            self.pending.append(SystemMessage(
-                content="对方选择继续上一次回复。根据下方记录接着聊，已经送达的气泡无需重发。"
+            recovery = ("对方选择继续上一次回复。根据下方记录接着聊，已经送达的气泡无需重发。"
                         "已发布的消息和此前工具的执行状态如下。\n"
-                        + encode({"message_ids": bubbles, "tools": tools}),
-            ))
+                        + encode({"message_ids": bubbles, "tools": tools}))
+            self.pending.append(SystemMessage(content=block("delivery_record", recovery)))
         last_answer = max((item["ordinal"] for item in past if item["role"] == "assistant"), default=0)
-        if initial["ordinal"] > last_answer:
+        if initial and initial["ordinal"] > last_answer:
             self.queue_images(initial, "input")
         for item in past:
             if item["ordinal"] > last_answer:
@@ -575,6 +614,8 @@ class ReplyRun:
     def bind_input(self, messages):
         row = self.latest_user
         self.input_source = None
+        if row is None:
+            return
         for msg in reversed(messages):
             if msg.type != "human":
                 continue
@@ -595,7 +636,10 @@ class ReplyRun:
             return (), None
         if self.correcting_delivery:
             draft = self.unsent_draft
-            correction = SystemMessage(content=DELIVERY["correction"])
+            if self.event:
+                text = DELIVERY["event_correction"] + "\n未发草稿（JSON）：" + encode(draft)
+                return (delivery_notice(text),), "required"
+            correction = delivery_notice(DELIVERY["correction"])
             if draft.strip():
                 # The discarded model output is data for this request only.
                 return (HumanMessage(content="未发送的回复草稿（JSON）：" + encode(draft)), correction), "send_text"
@@ -615,13 +659,13 @@ class ReplyRun:
         calls = [*message.tool_calls, *message.invalid_tool_calls]
         invalid_text = any(item["name"] == "send_text" for item in message.invalid_tool_calls)
         sequence = any(item["name"] == "send_text" and "messages" in item["args"] for item in message.tool_calls)
-        self.mixed = len(calls) > 1 and (invalid_text or sequence or any(item["name"] in self.send_tools for item in calls))
+        self.mixed = len(calls) > 1 and (invalid_text or sequence or any(item["name"] in self.send_tools or (self.event and item["name"] == "stay_silent") for item in calls))
         if (invalid_text or sequence) and "send_text" not in self.send_tools:
             self.discard_tool_step = True
-            self.pending.append(SystemMessage(content="本步未执行。send_text 当前不可用（tool_unavailable）。"))
+            self.pending.append(delivery_notice("本步未执行。send_text 当前不可用（tool_unavailable）。"))
         elif invalid_text:
             self.discard_tool_step = True
-            self.pending.append(SystemMessage(content="文字发送参数无法解析，本步未发送。" + SEND_TEXT_FORMAT))
+            self.pending.append(delivery_notice("文字发送参数无法解析，本步未发送。" + SEND_TEXT_FORMAT))
 
     def after_step(self, step) -> StepDecision:
         self.unsent_draft = None
@@ -694,6 +738,11 @@ class ReplyRun:
                     return self.delivery_receipt(prior, call, item)
             self.store.dispatch(self.operation.id, call, self.seen, mixed=self.mixed)
             on_dispatch()
+            if name == "stay_silent" and self.event:
+                if item["args"]:
+                    raise HostError("invalid_tool_arguments", "保持安静不接收参数", 422)
+                self.store.silence(self.operation.id, self.duration())
+                return ToolMessage(content="本轮保持安静", tool_call_id=item["id"]), None
             if sequence:
                 return self.send_sequence(item, call), None
             if name in SEND_TOOLS:
@@ -708,9 +757,9 @@ class ReplyRun:
                 if sequence:
                     self.discard_tool_step = True
                     if error.code == "invalid_tool_arguments":
-                        self.pending.append(SystemMessage(content=f"本步未发送（{error.code}）。{error}"))
+                        self.pending.append(delivery_notice(f"本步未发送（{error.code}）。{error}"))
                     elif error.code not in {"input_advanced", "operation_cancelled"}:
-                        self.pending.append(SystemMessage(content="本步连续发送未执行。" + error.receipt.text))
+                        self.pending.append(delivery_notice("本步连续发送未执行。" + error.receipt.text))
                     drafts = item["args"]["messages"]
                     if not getattr(error, "publication", None) and isinstance(drafts, list):
                         error.publication = self.sequence_summary(0, len(drafts), error.code)
@@ -838,7 +887,7 @@ class ReplyRun:
 
     def text_part(self, original):
         contexts = {owner: Context(self.host, item._plugin, self.operation.id, self.operation.session,
-                                   None, "before_store", turn=self.prepared.turn)
+                                   None, "before_store", turn=self.prepared.turn, trigger="event" if self.event else "normal")
                     for owner, item in self.prepared.contexts.items()}
         content = self.host.transform("before_store", original, contexts, interactive=True)
         if not content.strip():
@@ -854,10 +903,12 @@ class ReplyRun:
         receipt, ordinal = self.store.publish(self.operation.id, self.seen, original, part, self.duration(),
                                               call=call, final=final, source=source, reply_to=reply_to, position=position)
         if ordinal is not None:
+            if self.event:
+                self.host.event_turns.published(self.operation.session, receipt["message_id"], not self.timing.sent_at)
             self.timing.sent_at = monotonic()
             self.timing.sent_for = self.seen
             self.host.publish_notice(self.operation, receipt["message_id"], "assistant", ordinal, self.operation.id,
-                                     turn=self.prepared.turn, diagnostics={"input_ordinal": self.seen,
+                                     turn=self.prepared.turn, diagnostics={"input_ordinal": None if self.event else self.seen,
                                          "call_id": self.model_call, "tool_call_id": call,
                                          "media_id": receipt.get("media_id"),
                                          **({"reply_to_message_id": reply_to} if reply_to else {})})

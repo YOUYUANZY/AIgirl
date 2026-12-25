@@ -67,7 +67,7 @@ Invoke-RestMethod $url -Method Post -ContentType $json -Body $body
 - 直传时 `attached` 表示请求已附图。`skipped` 的 `reason` 取 `unknown_image_tokens`、`context_budget`、`request_limit`、`unavailable` 或 `input_unavailable`。
 - 按需模式以首次请求的工具清单为准。缺少读图工具时显示 `text`。工具可用但已知缺少每图预算时保留 `tool`，附 `reason: unknown_image_tokens`。要确认之后是否读图，请查[后续调用](operations.md#单次模型调用)。
 
-回执按新照片的媒体 ID 关联首次主模型调用的 `model_call.photo_delivery`。它只记录请求中包含的内容，服务商是否接受请求、模型是否理解图片需要另行判断。引用、候选、工具重看和继续回复都不会改写首次结果。旧记录或缺少请求证据时可能省略该字段。读取免费，`stored` 原文和候选统计保持不变。
+回执按新照片的媒体 ID 关联首次主模型调用的 `model_call.photo_delivery`。它只记录请求中包含的内容，服务商是否接受请求、模型是否理解图片需要另行判断。引用、候选、工具重看和继续回复都不会改写首次结果。旧记录或缺少请求证据时可能省略该字段。`stored` 原文和候选统计保持不变。
 
 ## 管理图库素材
 

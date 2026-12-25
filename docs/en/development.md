@@ -62,7 +62,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed' }
 & $exe
 ```
 
-The first build downloads the Rust dependencies. This executable loads the UI, host, and project plugins from your checkout. Closing the app window also stops the host. The environment variables remain in the current PowerShell session until you close that terminal.
+The first build downloads the Rust dependencies. This executable loads the UI, host, and project plugins from your checkout. By default, closing the window stops the host. To test the tray, turn on **关闭窗口时留在托盘** under **设置 → 关于与更新**. Closing the window then leaves the host running with exclusive access to its data directory. Right-click the tray icon and select **彻底退出** (Quit) when you're done. The environment variables remain in the current PowerShell session until you close that terminal.
 
 ## Troubleshooting
 
@@ -73,9 +73,13 @@ The first build downloads the Rust dependencies. This executable loads the UI, h
 | Chat works in the browser but the desktop app won't open | Check WebView2 and `runtime/harness-native/window-demo/logs/host.log`. |
 | A plugin button is missing | Restart this instance, verify that the plugin is enabled, and select a companion or message if the action requires one. |
 
-## Test plugin distribution
+## Develop and update plugins
 
-Open **插件 → 已安装** (Plugins → Installed) to check the actual origin and running version. An installed ZIP takes precedence over project source with the same ID. The marketplace leaves active project source alone. Source builds use `distribution.development_version` in `config.toml` for plugin compatibility checks. Desktop self-update requires an installed release. Keep `plugins/market` for the built-in catalog. The marketplace fetches the catalog from the latest immutable release in the official plugin repository. You can install trusted local ZIPs offline. See the [distribution API](api/plugins.md#marketplace-and-desktop-updates).
+The public app source includes the marketplace under `plugins/market`. To work on an [official plugin](https://github.com/YOUYUANZY/AIgirl-plugins), copy its `plugins/<id>/` folder to the same location in the app checkout and restart the host. Presets and Voice need additional dependencies when running from source. To try the packaged versions, use **插件 → 发现** (Plugins → Discover).
+
+- **New plugins and migrations.** Set `"host_api": 2` in `plugin.json`. To read or write settings and files, declare `plugin_storage` in `requires` and use [`ctx.storage`](sdk/python.md#plugin-data). The host cannot activate v1 packages. It leaves existing plugin files in place and doesn't automatically import plugin key-value data from the old host database.
+- **Changes don't appear.** Check the running version and source under **插件 → 已安装** (Plugins → Installed). An installed ZIP takes precedence over local source with the same ID. Use a fresh test data directory to rule out an older ZIP. The marketplace leaves active project source alone.
+- **Check compatibility.** A source build uses `distribution.development_version` in `config.toml`. The marketplace reads the catalog from the latest immutable release in the official plugin repository. You can also install trusted ZIPs offline. Desktop self-update requires an installed release. See the [distribution API](api/plugins.md#marketplace-and-desktop-updates).
 
 ## Where to go next
 

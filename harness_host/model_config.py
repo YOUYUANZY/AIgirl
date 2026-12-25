@@ -55,6 +55,9 @@ class Connection(ConfigRecord):
     timeout_seconds: PositiveInt
     reasoning_protocol: Protocol = "auto"
 
+    def protocol_for(self, provider_model: str) -> Protocol:
+        return reasoning_protocol(self.base_url, self.reasoning_protocol, provider_model)
+
 
 class Registration(ConfigRecord):
     name: Text
@@ -83,6 +86,7 @@ class BasicModelUpdate(Change):
     base_url: ApiAddress
     model: Text
     timeout_seconds: PositiveInt
+    reasoning_protocol: Protocol = "auto"
     tools: Annotated[bool, Field(strict=True)]
     api_key: SecretStr | None = None
     vision: VisionInput | None = None
@@ -192,7 +196,7 @@ class ModelSnapshot:
         if entry is None:
             return reasoning_view(None, "compatible")
         conn = self.saved.connections[entry.connection_id]
-        return reasoning_view(entry.reasoning, reasoning_protocol(conn.base_url, conn.reasoning_protocol), entry.provider_model)
+        return reasoning_view(entry.reasoning, conn.protocol_for(entry.provider_model), entry.provider_model)
 
     def chat_option(self, model_id):
         item = self.options.get(model_id)
@@ -216,12 +220,18 @@ class ModelSnapshot:
                                         if item.model.available and self.matches(use_id, item)]})
         dormant = [{"id": key, "model_id": value} for key, value in self.saved.bindings.items()
                    if key not in self.uses and value]
+        models = []
+        for key, item in self.options.items():
+            entry = self.saved.models.get(key)
+            details = entry.model_dump() if entry else {}
+            if entry:
+                connection = self.saved.connections[entry.connection_id]
+                details["effective_protocol"] = connection.protocol_for(entry.provider_model)
+            models.append({**details, **item.describe(key), "reasoning_status": self.reasoning(key)["status"]})
         return {"revision": self.saved.revision, "error": "model_config_invalid" if self.error else None,
                 "companion_models": self.saved.companion_models,
                 "connections": [{"id": key, **value.model_dump()} for key, value in self.saved.connections.items()],
-                "models": [{**(self.saved.models[key].model_dump() if key in self.saved.models else {}), **item.describe(key),
-                            "reasoning_status": self.reasoning(key)["status"]}
-                           for key, item in self.options.items()], "uses": uses, "inactive_bindings": dormant}
+                "models": models, "uses": uses, "inactive_bindings": dormant}
 
 
 class ModelCatalog:
@@ -254,7 +264,7 @@ class ModelCatalog:
         model = saved.models[model_id]
         connection = saved.connections[model.connection_id]
         settings = {**connection.model_dump(), "name": model.provider_model, "max_output_tokens": model.max_output_tokens}
-        if model.max_output_tokens is None and reasoning_protocol(connection.base_url, connection.reasoning_protocol) == "anthropic":
+        if model.max_output_tokens is None and connection.protocol_for(model.provider_model) == "anthropic":
             settings.update(max_output_tokens=self.anthropic_limit, anthropic_default=True)
         return settings
 
@@ -338,10 +348,11 @@ class ModelCatalog:
         entry = saved.models[model_id]
         settings = self._settings(saved, model_id)
         cap = min(token_limit, settings["max_output_tokens"] or token_limit)
-        protocol = reasoning_protocol(settings["base_url"], settings["reasoning_protocol"])
+        protocol = saved.connections[entry.connection_id].protocol_for(entry.provider_model)
         reasoning = effective_reasoning(reasoning_view(entry.reasoning, protocol, entry.provider_model), None)
         return {"model_id": model_id, "revision": revision, "model": entry.provider_model,
-                "base_url": settings["base_url"], "text": "请只回复 OK。", "max_output_tokens": cap,
+                "base_url": settings["base_url"], "effective_protocol": protocol,
+                "text": "请只回复 OK。", "max_output_tokens": cap,
                 "timeout_seconds": settings["timeout_seconds"], "max_calls": 1, "fake": self.fake,
                 **({"reasoning": reasoning} if reasoning else {}),
                 "estimated_cost_usd": "0" if self.fake else None}
@@ -378,9 +389,9 @@ class ModelCatalog:
         entry = saved.models.get(snapshot.selected(DEFAULT_USE))
         if entry:
             connection = saved.connections[entry.connection_id]
-            return connection.base_url, connection.api_key_env, entry.provider_model, entry.tools
+            return connection.base_url, connection.api_key_env, entry.provider_model, entry.tools, connection.reasoning_protocol
         return ((self.startup.get("base_url") or "").rstrip("/"), self.startup.get("api_key_env"),
-                self.startup.get("name", ""), self.startup.get("tools", False))
+                self.startup.get("name", ""), self.startup.get("tools", False), self.startup.get("reasoning_protocol", "auto"))
 
     def _has_key(self, url, key_name):
         if not key_name:
@@ -390,11 +401,13 @@ class ModelCatalog:
 
     def basic_view(self):
         snapshot = self.snapshot()
-        url, key_name, model, tools = self._basic_values(snapshot)
+        url, key_name, model, tools, protocol = self._basic_values(snapshot)
         active = snapshot.options.get(snapshot.selected(DEFAULT_USE))
         entry = snapshot.saved.models.get(snapshot.selected(DEFAULT_USE))
         timeout = snapshot.saved.connections[entry.connection_id].timeout_seconds if entry else self.startup.get("timeout_seconds")
         return {"revision": snapshot.saved.revision, "base_url": url, "model": model, "tools": tools, "timeout_seconds": timeout,
+                "reasoning_protocol": protocol,
+                "effective_protocol": reasoning_protocol(url, protocol, model) if url and model else None,
                 "vision": active.model.vision.model_dump() if active and active.model.vision else None,
                 "has_key": self._has_key(url, key_name),
                 "connection_id": entry.connection_id if entry else None, "default_model": active.name if active else None,
@@ -405,17 +418,20 @@ class ModelCatalog:
         saved = snapshot.saved.model_copy(deep=True)
         selected = snapshot.selected(DEFAULT_USE)
         entry = saved.models.get(selected)
-        old_url, key_name, old_model, _ = self._basic_values(snapshot)
+        old_url, key_name, old_model, _, old_protocol = self._basic_values(snapshot)
         if update.api_key is None and (old_url != update.base_url or not self._has_key(old_url, key_name)):
             raise HostError("credential_required", "请输入此 API 地址的密钥", 422)
         old_connection = saved.connections[entry.connection_id] if entry else None
+        protocol = update.reasoning_protocol
+        if "reasoning_protocol" not in update.model_fields_set and old_url == update.base_url:
+            protocol = old_protocol
         if update.api_key is not None:
             key_name = self.credentials.stage(update.base_url, update.api_key)
         try:
             if old_connection and old_url == update.base_url:
-                connection = old_connection.model_copy(update={"api_key_env": key_name, "timeout_seconds": update.timeout_seconds})
+                connection = old_connection.model_copy(update={"api_key_env": key_name, "timeout_seconds": update.timeout_seconds,
+                                                                "reasoning_protocol": protocol})
             else:
-                protocol = self.startup.get("reasoning_protocol", "auto") if old_url == update.base_url else "auto"
                 connection = Connection(name="基础 API", base_url=update.base_url, api_key_env=key_name,
                                         timeout_seconds=update.timeout_seconds, reasoning_protocol=protocol)
             model_id = selected if entry else uuid4().hex

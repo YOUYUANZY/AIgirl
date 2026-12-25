@@ -8,20 +8,25 @@
 
 ## 安装与启停
 
-**`GET /native/plugins`** 返回数组。以下为一个从项目源码加载的插件。
+**`GET /native/plugins`** 返回数组。以下为从项目源码加载的[掷骰子示例插件](../harness_host/插件接口.md#给聊天窗口加一个掷骰子按钮)对应的数组项。
 
 ```json
 {
-  "id": "chat_history",
-  "title": "查聊天记录",
-  "version": "1.1.1",
+  "id": "dice",
+  "title": "掷骰子",
+  "help": {
+    "description": "随机掷出 1 到 6 点，结果会发到当前聊天中。",
+    "usage": "打开聊天输入框旁的「更多工具」，点「掷骰子」。",
+    "example": "掷出了 4 点。"
+  },
+  "version": "1.0.0",
   "installed": false,
   "source": "project",
   "origin": "project",
   "running_origin": "project",
   "running_source": "project",
   "enabled": true,
-  "running_version": "1.1.1",
+  "running_version": "1.0.0",
   "pending_restart": false,
   "failure": null
 }
@@ -30,9 +35,12 @@
 | 字段 | 含义 |
 | --- | --- |
 | `id`、`title`、`version` | 插件 ID、名称和配置对应的版本。路径中的 `{name}` 使用 ID。 |
+| `help` | 可选的公开说明，含 `description`，可附 `usage`、`example`。按纯文本显示。未提供说明时省略。 |
 | `source`、`installed` | 来源为 `project` 或 `zip`。`installed` 表示有已保存的 ZIP 安装配置。源码插件可同时满足 `installed=false` 和 `enabled=true`。 |
 | `enabled`、`pending_restart` | 配置是否启用，是否仍需重启。 |
 | `running_source`、`running_version`、`failure` | 实际运行的来源、版本与失败信息。未运行时来源为 `null`。 |
+
+`help` 取自已保存配置所选的包。更新后尚未重启时，这里可能已是新版本的说明。仅当卸载已排队、没有目标包且旧版仍在运行时，才取运行包的说明。预设编排应查[运行中的材料来源](turns.md#查询可用材料)。
 
 ### 安装 ZIP
 
@@ -43,9 +51,9 @@ $package = Read-Host '插件 ZIP 路径'
 curl.exe --form "package=@$package" "$base/native/plugins"
 ```
 
-宿主把文件解包到数据目录的 `plugins/` 下，按清单 ID 和安装槽位保存下一次启动的配置。201 响应含 `operation_id`、`id`、`version` 和 `host_api`。
+宿主把文件解包到数据目录的 `plugins/` 下，按清单 ID 和安装槽位保存下一次启动的配置。201 响应含 `operation_id`、`id`、`version` 和 `host_api`。登记成功只表示已保存。重启时按插件 API v2 和声明能力检查，v1 包无法激活，失败原因见已安装列表。
 
-损坏的 ZIP、无效清单、Python 组件目标不匹配或缺少声明文件时返回 400 `invalid_package`，保留原配置。
+损坏的 ZIP、无效清单、Python 组件目标不匹配或缺少声明文件时返回 400 `invalid_package`，保留原配置。清单中的 `help` 或 `material_help` 格式错误也会导致安装失败，见[清单约定](../harness_host/插件接口.md#清单和入口约定)。
 
 ### 启用、停用和卸载
 
@@ -60,13 +68,13 @@ curl.exe --form "package=@$package" "$base/native/plugins"
 
 ## 市场与本体更新
 
-下表路径均带 `/native` 前缀，均为零模型调用。`GET /native/status` 增加 `market_url`（未运行时为空）、`app_version`、`build_kind`（`development` 或 `release`）、`platform` 和 `managed`。仅 `managed=true` 的实例可请求本体更新。写请求沿用操作头。
+下表路径均带 `/native` 前缀。`GET /native/status` 增加 `market_url`（未运行时为空）、`app_version`、`build_kind`（`development` 或 `release`）、`platform` 和 `managed`。仅 `managed=true` 的实例可请求本体更新。写请求沿用操作头。
 
 | 接口 | 参数和成功结果 |
 | --- | --- |
 | `GET /market` | 只读缓存，返回 `revision`、`checked_at`、`warning`、`items`。首次无缓存修订号为 0。每项含 ID、版本、字节数、摘要、选择令牌、源码地址、依赖说明、运行和已装版本、来源、启停与待重启状态。`action` 为 `install`、`update`、`installed`、`blocked`，限制见 `reason`。`release_revision` 标明该版本 ZIP 所在的目录修订号。 |
 | `POST /market/refresh` | 无请求体。从官方插件仓读取最新的不可变 Release，核对 `catalog.v1.json` 的大小和 SHA-256，成功返回快照和 `operation_id`，失败保留原缓存。 |
-| `POST /market/install` | 提交 `revision`、`confirmed:true` 和 1–64 个不同 ID 的 `items`。每项只回传快照的 `id`、`version`、`sha256`、`token`。返回 `operation_id` 和 `installed`。按 `release_revision` 核对各版本的原始 Release 和附件，全部验证通过后整批登记，重启后按插件分别激活。 |
+| `POST /market/install` | 提交 `revision`、`confirmed:true` 和 1–64 个不同 ID 的 `items`。每项只回传快照的 `id`、`version`、`sha256`、`token`。返回 `operation_id` 和 `installed`。按 `release_revision` 核对各版本的原始 Release 和附件，同一请求内全部验证通过后整批登记，重启后按插件分别激活。桌面市场多选时按顺序为每个插件单独发起一次请求，取消或失败不回滚之前已登记的插件。 |
 | `GET /distribution/progress/{operation_id}` | 返回已下载字节数 `received` 和总量 `total`，未知总量为空。提交前可用 `POST /native/operations/{operation_id}/cancel` 请求取消。 |
 | `GET /updates` · `POST /updates/check` | 前者读本地状态，后者检查本体仓最新不可变 Release，核对 `app.v1.json` 和更新包元数据。均无请求体。返回 `managed`、`version`、`latest`、`revision`、`changes`、`bytes`、`ready`、`blockers`、`message`。 |
 | `POST /updates/download` | 提交 `revision`、`version`、`confirmed:true`，暂存校验通过的完整更新包，返回更新状态。 |
@@ -114,3 +122,22 @@ curl.exe --form "package=@$package" "$base/native/plugins"
 后台任务没有消息发布权限。插件模型子回合的请求、工具和用量归所属操作，不产生独立聊天输入。页面可用上述数据和命令接口展示插件自己的进度与文稿。
 
 插件作者可继续阅读[插件 SDK](../harness_host/插件接口.md)。图片上传与缩略图见[图库接口](media.md#管理图库素材)。
+
+## 事件回合授权
+
+**`POST /native/sessions/{session}/event-turns/{plugin}`** 管理当前伴侣下已登记的任务。该入口不能提交聊天请求或指定要发的消息。
+
+| action | 约束及成功响应 |
+| --- | --- |
+| `preview` | 传 jobs 短名数组、role（默认 native），可选 tools 工具名数组、limits 和 resident。省略 tools 取可用工具。返回 grants、paused、revision、scope 和 preview。只读组装，不保存计划、变量和消息。 |
+| `enable` | jobs 非空，按原参数提交 revision 和 `confirmed: true`。先向用户展示 scope 和 preview.limits。可选 `resident: true` 同时开启托盘。重新授权生成新许可，旧请求和旧依据失效。 |
+| `disable` | jobs 非空，撤销这些任务的许可与在途发布资格。 |
+| `pause`、`resume` | 实例级暂停或恢复授权任务，推进执行修订。未消费且仍有效的依据保留。 |
+
+写操作沿用操作头，返回当前 grants、paused 和空 preview。limits 的 attempts、contacts、media 为每项任务在本机自然日内允许的尝试轮数、实际联系轮数、媒体条数，取非负整数，空值表示不设上限。首个派发和首条提交分别计数。404 `offer_missing` 或 422 表示任务或参数有误，409 `grant_conflict` 要重新预览，`plugin_changed` 需先完成插件变更。缺少模型、工具或必需编排时按预览错误调整配置。
+
+`POST /native/commands/{name}` 的会话控制命令支持 `confirm_basis: true` 与 `basis_summary`（1 至 500 字）。仅在用户确认具体约定后使用。缺少确认或依据返回 `basis_required`，授权不匹配返回 `basis_unavailable`。控制命令不能发布消息。
+
+提议任务操作路径为 `turn-job/{插件}.{任务}`。result 中 request_id 关联插件机会，decision 取 accepted、busy、stale、early、expired、revoked、basis_invalid、configuration、limit 或 interrupted。只有 accepted 有 reply_operation_id。任务失败时先核对回执，不能据此断言未发布。回复操作路径为 `event_reply`，result 含 trigger、job、request_id、job_operation_id、dispatched、silent、first_message_id、first_ordinal、assistant_ids、published_count 和终态的 finished_at、reason。dispatched 表示已取得首次派发资格，送达和费用仍以实际记录为准。silent 表示明确保持安静。
+
+**`GET /native/event-turns`** 返回实例 resident、paused 和 unread。每位有未读主动消息的伴侣返回最新一条的 session_id、message_id。**`POST /native/event-turns`** 每次只传 `{"resident":true}`、`{"paused":true}` 或一对 session_id、message_id。两个开关均可传 false。已读位置只向前推进，成功返回同 GET。无效组合返回 422，消息不存在或属于其他伴侣返回 404。

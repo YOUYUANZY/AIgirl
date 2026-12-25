@@ -4,12 +4,9 @@ from datetime import UTC, datetime
 from threading import Event, Thread
 from uuid import uuid4
 
-from harness import Metering
-
 from .errors import HostError
 from .logs import runtime_log
-from .model_config import DEFAULT_USE
-from .sdk import Context
+from .sdk import Context, TurnRequest
 
 
 class SessionJobs:
@@ -22,6 +19,7 @@ class SessionJobs:
         self.failed = set()
 
     def start(self):
+        self.host.event_turns.reconcile_packages()
         if any(plugin.registry.session_jobs for plugin in self.host.plugins.active.values()):
             self.worker = Thread(target=self._loop, name="harness-jobs", daemon=True)
             self.worker.start()
@@ -61,7 +59,10 @@ class SessionJobs:
         now = datetime.now(UTC)
         sessions = self.host.store.sessions()
         earliest = None
+        live = {row["id"]: row["desired"] for row in self.host.store.plugin_rows() if row["enabled"]}
         for plugin in self.host.plugins.active.values():
+            if plugin.registry.turn_offers and live.get(plugin.id) != plugin.slot:
+                continue
             for key, pair in tuple(plugin.registry.session_jobs.items()):
                 for row in sessions:
                     sid = row["id"]
@@ -98,14 +99,29 @@ class SessionJobs:
         owner, key, session = job_id
         if plugin.registry.session_jobs.get(key) is not pair:
             return 0
-        op = self.operation_type(uuid4().hex, "session_job", None, f"job/{owner}.{key}", session)
+        proposal = key in plugin.registry.turn_offers
+        path = "turn-job" if proposal else "job"
+        op = self.operation_type(uuid4().hex, "session_job", None, f"{path}/{owner}.{key}", session)
+        launch = []
         try:
             self.current = op
-            self.host.operate(op, lambda: self._run(op, plugin, pair[1]), serial=False, cancellable=True)
+            self.host.operate(op, lambda: self._run(op, plugin, pair[1], key, launch), serial=False, cancellable=True)
         except HostError:
             self.failed.add(job_id)
         finally:
             self.current = None
+            for identifier, config in launch:
+                replies = self.host.interactive
+                try:
+                    with replies._lock, self.host.chat_model_lock:
+                        if replies._closed:
+                            replies.store.fail(identifier, "operation_cancelled", 0)
+                            continue
+                        replies.bind_reply_model(identifier, config)
+                        replies._start(identifier, config)
+                except Exception as exc:
+                    replies.store.fail(identifier, "thread_start_failed", 0)
+                    self.host.failure(identifier, "host", "operation_failed", exc)
         return 0
 
     def _busy(self):
@@ -123,23 +139,29 @@ class SessionJobs:
                     return
                 slot.changed.wait(.25)
 
-    def _run(self, op, plugin, callback):
+    def _run(self, op, plugin, callback, key, launch):
         host = self.host
         host._session(op.session)
+        if key in plugin.registry.turn_offers:
+            context = Context(host, plugin, op.id, op.session, None, "turn_job")
+            try:
+                result = callback(context)
+            finally:
+                context._readonly = True
+            if isinstance(result, TurnRequest):
+                return host.event_turns.admit(op, plugin, key, result, launch)
+            if isinstance(result, dict) and "publish" in result:
+                raise HostError("job_publication_forbidden", "后台任务不能发布消息", 403)
+            return {"job": op.path, "result": result}
         with host.chat_model_lock:
             snapshot = host.models.snapshot()
             host.models.hold_reply(op.id, snapshot)
         try:
-            _, runner = host._runner(op, Metering(host.max_steps), snapshot,
-                                     *snapshot.resolve(DEFAULT_USE, preview=True), default_use=DEFAULT_USE)
-            context = Context(host, plugin, op.id, op.session, runner, "session_job")
-            try:
+            with host.plugin_execution(op, plugin, "session_job", snapshot=snapshot) as context:
                 result = callback(context)
-                if isinstance(result, dict) and "publish" in result:
-                    raise HostError("job_publication_forbidden", "后台任务不能发布消息", 403)
-                return {"job": op.path, "result": result}
-            finally:
-                context._set_model_runner(None)
+            if isinstance(result, dict) and "publish" in result:
+                raise HostError("job_publication_forbidden", "后台任务不能发布消息", 403)
+            return {"job": op.path, "result": result}
         finally:
             with host.chat_model_lock:
                 host.models.release_reply(op.id)

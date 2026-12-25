@@ -6,6 +6,8 @@ The AIgirl desktop app sends and receives messages over a local HTTP service. Ea
 
 [Sessions and chat](chat.md) · [Images and recordings](media.md) · [Operations and usage](operations.md) · [Plugins](plugins.md) · [Turns and tools](turns.md) · [Settings](settings.md) · [Models](models.md)
 
+Use [event turn permissions](plugins.md#event-turn-permissions) for per-companion authorization, tray settings, pausing and read markers. See [chat](chat.md) for interruption and delivery.
+
 ## Your first conversation
 
 Set up Python as described in the [development guide](../development.md). In PowerShell, start the host from the repository root. This example uses a local echo model and saves messages to an isolated test directory. No API key is required.
@@ -82,7 +84,7 @@ Here, `时间线不存在` means “The timeline does not exist.” Branch on th
 
 | Field | Meaning |
 | --- | --- |
-| `host_api`, `capabilities`, `fake` | Host API version, supported capabilities, and whether the local fake model is active. |
+| `host_api`, `capabilities`, `fake` | Plugin API version (currently `2`), supported capabilities and whether the local fake model is active. The HTTP API remains at v1. |
 | `model_ready`, `model_config_error`, `default_model` | Availability of the global default model binding, any configuration error, and the default model's display name or `null`. |
 | `roles`, `models`, `tools` | Roles may include `model_name` and `interactive`. The latter contains `available`, `model_id`, and `reason`. Look up the effective model for the built-in `native` role per companion. |
 | `pages`, `actions`, `commands`, `placements` | Pages, actions, commands, and UI locations successfully registered at startup. |

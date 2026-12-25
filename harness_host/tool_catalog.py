@@ -73,10 +73,15 @@ class ToolDirectory:
         )
         self.definitions[name] = ToolDefinition(name, owner, key, title, version, spec, wire, baseline, invalid)
 
-    def resolve(self, host, layers, session, role, delivery, model, *, operation=None, history_upper=None):
+    def resolve(self, host, layers, session, role, delivery, model, *, operation=None, history_upper=None,
+                trigger="normal", allowed_tools=None, allowed_external=None):
         rows = {}
         for name, definition in self.definitions.items():
             rows[name] = configured_row(definition, layers)
+        if trigger == "event" and "send_text" in rows:
+            reply = rows["send_text"]["wire"]["function"]["parameters"]["properties"].get("reply_to")
+            if reply is not None:
+                reply["description"] = "可省略。用 text:原文片段 引用可见历史，歧义时选 pick:组:序号。id:标识 用于本轮发送回执。"
         for layer, entries in layers.items():
             for name, saved in entries.items():
                 if name not in self.definitions:
@@ -119,6 +124,11 @@ class ToolDirectory:
                 )
             elif definition.invalid:
                 code, reason = "tool_definition_invalid", "提供方声明的工具参数无效"
+            elif (trigger == "event" and definition.owner != "host"
+                  and ("tool", definition.local_id) not in host.plugins.active[definition.owner].registry.event_extensions):
+                code, reason = "event_tool_unsupported", "工具未声明支持事件回合"
+            elif allowed_tools is not None and name not in allowed_tools:
+                code, reason = "tool_not_granted", "当前任务未获准使用此工具"
             elif (
                 definition.name == definition.local_id
                 and definition.name != "read_chat_image"
@@ -157,9 +167,15 @@ class ToolDirectory:
                         "interactive_tool_selection" if delivery == "interactive" else "tool_selection",
                         readonly=True,
                         history_upper=history_upper,
+                        trigger=trigger,
                     )
                     try:
                         result = spec.available(context)
+                        if trigger == "event" and context._external_targets:
+                            row["external_targets"] = sorted(context._external_targets)
+                            targets = allowed_external.get(name, ()) if isinstance(allowed_external, dict) else allowed_external
+                            if targets is not None and not context._external_targets.issubset(targets):
+                                result = {"code": "external_not_granted", "reason": "当前任务未获准向该目标发送数据"}
                         if result is False:
                             code, reason = "condition_unmet", "提供方条件未满足"
                         elif result is not True:

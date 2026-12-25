@@ -2,7 +2,7 @@
 
 [简体中文](../../../harness_host/sdk-docs/python.md)
 
-[Plugin API v1](README.md) / Python · [Chat and models](chat.md) · [Page messages](pages.md) · [Workers](workers.md)
+[Plugin API v2](README.md) / Python · [Chat and models](chat.md) · [Page messages](pages.md) · [Workers](workers.md)
 
 [Registration](#registration-and-execution) · [Commands](#commands-and-buttons) · [Storage](#plugin-data) · [History](#history-queries) · [Events](#event-subscriptions) · [Jobs](#background-jobs) · [Models](#models-and-model-uses) · [Subturns](#tool-subturns) · [Operations](#operations-and-usage) · [Logs](#structured-logs)
 
@@ -10,13 +10,15 @@
 
 The plugin entry point receives a [`Registrar`](../../../harness_host/sdk.py). Register callbacks in `activate(registry)`. At runtime the host passes a `Context` to each callback. This guide calls it `ctx`. Keep it local to the operation, since the next invocation may belong to a different companion.
 
+Once a command, action, transcription or job returns or raises, its context loses access to model calls and usage reporting. Chat contexts lose that access when preparation fails or execution ends. Use `ctx.check_cancelled()` at a safe stopping point. It raises `PluginError` with code `operation_cancelled` and status 409 on cancellation. Pass a short message to customize the error. With no operation it returns immediately. Use `ctx.cancel_requested` for a boolean check.
+
 Names must be unique within each registration type in a plugin. Duplicates raise `ValueError`. Registration methods return a function that removes the registration. Calling it more than once is safe. The lookup method `registry.python_worker(name)` returns a [worker handle](workers.md) for an existing component. Use `registry.on_dispose(handler)` for cleanup. The host calls `handler()` without arguments on disposal.
 
 | Callback | Permitted work |
 | --- | --- |
 | `activate` and tool factories | Register extensions or construct tools. Put model calls and usage accounting in the execution handler. |
 | Page data, material previews, availability checks, turn policies, job checks, display and speech transforms | Read only. The host rejects attempts to write private data or events. |
-| Live material providers, dispatched tools, commands, message actions, transcription, background jobs | Run models within the operation’s budget, report usage, and write data. |
+| Live material providers, dispatched tools, ordinary commands, message actions, transcription, ordinary background jobs | Run models within the operation’s budget, report usage, and write data. |
 | Pre-storage transforms, publication listeners, and completion listeners | Record events and maintain local state. These callbacks cannot start new model requests or report usage. |
 
 `ctx.mode` identifies the current phase. The host populates `ctx.operation_id`, `ctx.session_id`, and `ctx.message_id` when the corresponding targets exist. During chat and previews, `ctx.turn` provides a [read-only turn snapshot](chat.md#turn-snapshot). It may be `None` during other operations. Long-running handlers can check `ctx.cancel_requested` and stop at the next safe point.
@@ -74,13 +76,15 @@ For errors the user can resolve, import `PluginError` with `from harness_host.sd
 
 ## Plugin data
 
-Use `private_data` for small JSON values. Keys are scoped to the plugin ID. For separate settings per companion, include `ctx.session_id` in the key. The [page context](pages.md#page-data) reads `page:<session_id>`.
+Declare `plugin_storage` in `requires` to use `ctx.storage`. Missing declarations result in 403 `capability_missing`. The first write creates `plugin_files/<ID>/settings.sqlite3` for this plugin in the current instance. Keys must be nonempty strings. To scope a key to a companion, include `ctx.session_id`. The [page context](pages.md#page-data) reads `page:<session_id>` and returns null without the storage capability.
 
 | Method | Behavior |
 | --- | --- |
-| `ctx.get(key)` | Reads a value. Returns `None` for a missing key. |
-| `ctx.set(key, value)` | Stores JSON, replacing the previous value. |
-| `ctx.compare_set(key, expected, value)` | Compares and writes atomically. Returns a boolean. Use `None` as `expected` when creating a key. |
+| `ctx.storage.get(key)` | Reads a value. Returns `None` for a missing key. |
+| `ctx.storage.get_many(keys)` | Reads a collection of keys from one database snapshot and returns a dictionary. Missing keys map to `None`. Empty strings, zero and `False` retain their values. |
+| `ctx.storage.set(key, value)` | Stores JSON, replacing the previous value. |
+| `ctx.storage.compare_set(key, expected, value)` | Compares and writes atomically. Returns a boolean. Use `None` as `expected` when creating a key. |
+| `ctx.storage.readonly` | True for a read-only callback. Attempts to write settings then raise `PermissionError`. |
 
 If two windows can edit the same note, pass the original value, including its revision, back to the command handler.
 
@@ -93,12 +97,14 @@ def save_note(ctx, arguments):
     original = arguments["original"]
     revision = original["revision"] if original else 0
     updated = {"revision": revision + 1, "text": arguments["text"]}
-    if not ctx.compare_set(key, original, updated):
+    if not ctx.storage.compare_set(key, original, updated):
         raise PluginError("note_conflict", "This note has changed. Reopen it to see the latest version.", 409)
     return updated
 ```
 
-For SQLite or asset directories, declare `plugin_paths` in the manifest. Use `ctx.paths.data_dir` for persistent files and `ctx.paths.cache_dir` for rebuildable caches. The host creates the directories on first access in a writable context. Paths returned to a read-only callback might not exist yet. Your plugin owns the data format, migrations, and cleanup.
+Use `ctx.storage.data_dir` for databases and persistent files and `ctx.storage.cache_dir` for rebuildable caches. A writable context creates each directory on first access. Read-only callbacks receive paths that might not exist yet. Trusted plugins must open files read-only during previews and queries. The SDK does not sandbox the file system.
+
+Keep data outside the installation slot. Compatible updates and reinstalls under the same ID reuse the same settings and files. Your plugin manages formats, migrations and cleanup. A conditional write covers one key. Use your own database transaction for changes spanning related records.
 
 ## History queries
 
@@ -137,6 +143,18 @@ Declare `session_job` and call `registry.session_job("maintain", next_due, run)`
 Your plugin maintains progress, authorization, and retry intervals. Foreground chat takes priority. Background requests already in flight can finish, and subsequent model steps wait for foreground chat to go idle. Quitting the app or deleting a companion requests cancellation of the relevant jobs. Check `ctx.cancel_requested` and the data revision before writing. Use actual usage records to determine the cost of requests already sent.
 
 If you also declare `cancellation`, a session command can call `ctx.cancel_job("maintain", operation_id)` to request cancellation of a running job belonging to this plugin and companion. A mismatched or completed job returns 409 `job_inactive`. Check the [target operation’s final status](../api/operations.md#status-and-cancellation).
+
+## Event turns
+
+Declare `session_job` and `event_turn`. Register `registry.session_job(name, next_due, run, turn=TurnOffer(title, basis))`. Use standing for ongoing permission or user_action for a confirmed one-time intent. Checks remain read-only. In turn_job mode the callback can update private progress and return JSON or one typed `TurnRequest(request_id, valid_from, valid_until, expected_last_message_id, grant_revision, basis_id=None)`. It cannot run models, report usage or publish. Ordinary jobs keep their original permissions.
+
+Use UUID.hex identifiers and timezone-aware datetimes. The interval includes its start and excludes its end. A null last message requires an empty history. Save the operation and request before returning. Repeating the same request returns its original decision. Changing parameters under the same ID causes request_conflict.
+
+- `ctx.turn_grants()` returns each granted job's enabled, paused, reason, grant_id, revision, role, tools and limits. Pausing or resuming changes revision. During preview and selection, `ctx.turn_jobs` gives the initiating plugin the relevant job names. In an accepted turn, `ctx.turn_request` provides job and request_id to that plugin.
+- Register session commands with `control=True` for local changes during generation. Such commands cannot publish, run models or report usage. Use conditional writes for concurrency.
+- A host-confirmed control command or a tool with a verified current dispatch_input can call `ctx.issue_basis(job, intent_id, valid_until)`. Each basis permits one accepted request. Rescheduling needs a new basis. Control commands, dispatched tools and proposal jobs can call `ctx.revoke_turn(job, request_id=None, basis_id=None)` with at least one identifier.
+- Read [job and reply receipts](../api/plugins.md#event-turn-permissions) separately through `ctx.operation`. Reconcile committed messages in order. Event turns skip legacy reply_published listeners.
+- Register compatible extensions individually with `event=True`. Remote tools call `ctx.declare_external(target)` during availability checks and `ctx.authorize_external(target, call_id)` immediately before dispatch. Report actual usage as usual. Model subturns are restricted to the authorized model.
 
 ## Models and model uses
 

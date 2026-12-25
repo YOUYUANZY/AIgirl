@@ -2,15 +2,15 @@
 
 <p align="center"><a href="README.md">简体中文</a></p>
 
-<p align="center"><strong>A plugin-based desktop app for chatting with language models on Windows</strong></p>
+<p align="center"><strong>Chat with AI companions on Windows</strong></p>
 
 <p align="center">
   <a href="https://github.com/YOUYUANZY/AIgirl/releases/latest">Download for Windows</a>　<a href="#quick-start">Quick start</a>　<a href="#model-support">Models</a>　<a href="#design">Design</a>　<a href="docs/en/development.md">Developer guide</a>　<a href="docs/en/sdk/README.md">Plugin SDK</a>
 </p>
 
-Send a few short messages in a row, jump in halfway through a reply, or quote something you said months ago. Each companion has a continuous timeline. Switch models and pick up where you left off.
+Each companion has a continuous chat history. Send a few short messages in a row, jump in halfway through a reply, or switch models and pick up where you left off.
 
-Add memory, character presets, or voice when you want them. Have an idea of your own? It takes [two files to add a dice button](docs/en/sdk/README.md#add-a-dice-button-to-chat) to the chat window.
+All you need for text chat is a model connection. Add plugins to quote an old message, keep a journal together, or hear a reply in a voice you choose.
 
 <p align="center">
   <a href="docs/images/chat.jpg"><img src="docs/images/chat.jpg" width="49%" alt="A chat in the Starry Night theme, quoting a promise from earlier that morning"></a>
@@ -21,15 +21,20 @@ Add memory, character presets, or voice when you want them. Have an idea of your
 
 ## Quick start
 
-### Install on Windows
+**Export your custom content before upgrading.** AIgirl 1.2.0 uses plugin API v2 and doesn't automatically import plugin settings from the old host database.
 
-The current interface is in Simplified Chinese. The guides include the labels you'll see on screen.
+- Before disabling plugins, use **导出 JSON** in **预设** (Presets) for each custom preset. Save persistent variables separately because the JSON excludes them. Copy your custom skill text and note your voice settings.
+- Quit, [back up the entire data folder and follow the upgrade steps](docs/en/install.md#upgrade-from-an-earlier-version). Then import and select presets again, restore skills and variables, and reconfigure Voice.
 
-1. Download `AIgirl-<version>-Setup.exe` from the [latest release](https://github.com/YOUYUANZY/AIgirl/releases/latest). Choose an empty folder. The installer includes the chat runtime and plugin market.
-2. Launch **AIgirl.exe** and open **设置 → 默认模型** (Settings → Default model). Clear the API base URL field to pick a provider, then enter your API key and model ID and save. For interruptions and multi-message replies, choose a model that supports tool calls and enable 即时聊天 (Interactive chat).
-3. Click **＋ 新建** (New) next to **我的伴侣** (My companions). Press **Ctrl + Enter** to send a message and **Enter** to start a new line.
+### First installation
 
-Try sending two messages back to back. By default, AIgirl waits 0.8 seconds after your last message before contacting the model. You can change that delay under **设置 → 聊天节奏** (Settings → Chat timing).
+The interface is in Simplified Chinese. The guides include the labels you'll see on screen.
+
+1. Download `AIgirl-<version>-Setup.exe` from the [latest release](https://github.com/YOUYUANZY/AIgirl/releases/latest). Run it and choose an empty folder. Setup includes the chat runtime and plugin marketplace.
+2. Launch **AIgirl.exe** and open **设置 → 默认模型** (Settings → Default model). Clear **API 根地址** (API base URL) to pick a provider. Enter your **API Key** and the model ID under **模型名称**, then click **保存为默认模型** (Save as default).
+3. Click **＋ 新建** (New) next to **我的伴侣** (My companions) and enter a name. For plain text, press **Ctrl + Enter** to send and **Enter** to start a new line.
+
+To jump in while your companion is replying, choose a model that supports tools, check **模型支持工具调用（即时聊天）** (Interactive chat) and save. Try sending two messages back to back. By default AIgirl waits 0.8 seconds after your last message before contacting the model. Adjust the delay, line breaks between bubbles and simulated typing speed in **设置 → 聊天节奏** (Settings → Chat timing).
 
 [Installation and backups](docs/en/install.md) · [Model configuration](docs/en/models.md) · [Voice setup](docs/en/voice/README.md)
 
@@ -53,7 +58,9 @@ While the server is running, you can [send and read messages over HTTP](docs/en/
 
 ## Plugins
 
-Open **插件 → 发现** (Plugins → Discover), review the selection and restart after installation. The host reads the latest immutable release in the [official plugin repository](https://github.com/YOUYUANZY/AIgirl-plugins/releases/latest) and checks download sizes and SHA-256 digests. **已安装** (Installed) also accepts local ZIP files. Check for desktop updates in **设置 → 关于与更新**.
+Open **插件 → 发现** (Plugins → Discover), select plugins and confirm. Quit and reopen AIgirl after installation. If the window closes but AIgirl stays in the Windows notification area, right-click its icon and choose **彻底退出** (Quit). You can also download ZIPs from the [official plugin repository](https://github.com/YOUYUANZY/AIgirl-plugins/releases/latest) and import them under **插件 → 已安装** (Plugins → Installed).
+
+In **插件页面** (Plugin pages), pin a page to the sidebar or click **说明** (Help) on a card to learn how to use it. For plugins without a page, click the name under **其他插件** (Other plugins) to see examples. The switches on the right affect all companions.
 
 | What you can do | Recommended plugins |
 | --- | --- |
@@ -64,20 +71,28 @@ Open **插件 → 发现** (Plugins → Discover), review the selection and rest
 
 To see how many model calls went into a reply and how much they cost, select [Logs](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/logs.md) and [Usage](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/usage.md) in Discover.
 
-**Presets** and **Voice** can be installed independently. Presets let you edit character instructions and reorder the context the model sees. Voice can transcribe a recording into an editable draft or generate an audio message in a voice you choose.
+### Customize a companion's chat style
+
+The instructions in **设置 → 系统提示词** (Settings → System prompt) apply to all companions in interactive chat. To change one companion's style, install [Presets](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/presets.md) and open it from **聊天设置** (Chat settings) in the top right of their chat. Start with **日常相处示例** (Everyday conversation), edit a few lines and enter a sample message. Click **预览请求** (Preview request) to see what the model would read before saving and applying the preset.
+
+### Proactive conversations (experimental)
+
+Install [Proactive conversations](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/proactive.md) to let a companion check in occasionally or only when you agree on a time, such as “Come back in half an hour.” Both options are off by default. Select a companion with an interactive chat model, open **插件 → 主动会话** and click **预览并开启** (Preview and enable) for the option you want. Review the model, tools, daily limits and services that will receive data.
+
+Granting permission also keeps AIgirl running in the tray when you close the window. A check-in can cost money even if the model decides to stay silent. Your companion may miss an agreed time if your computer is asleep, the app has quit or quiet hours are in effect. Set a separate alarm for important reminders. Right-click the tray icon to pause check-ins for all companions. You can still chat as usual.
 
 ## Model support
 
-**The new model integrations in 1.0.1 are experimental.** We tested chat, memory, and voice with simulated responses. We haven't tested the new integrations with live providers or local speech models. Start with a short message, then try a task that needs tools, such as looking up an old message or writing a journal entry.
+When you switch models, start with a short message. Then try a task that needs tools, such as looking up an old message. If you use a gateway, choose the protocol it accepts.
 
 | Task | What you'll need |
 | --- | --- |
 | Chat and memory | Choose OpenAI, DeepSeek, Gemini, Claude, GLM, Qwen, Kimi, OpenRouter, or a compatible service. To use a different model for journal entries, set 记忆整理 (Memory organization) under 模型管理 → 用途 (Model manager → Uses). |
-| Images | A model that accepts image input. Register that capability in Model manager to attach a photo to a message or let the model inspect one with a tool. |
+| Images | A model that accepts image input. In **设置 → 默认模型 → 聊天图片输入**, choose whether to send new photos with the message or let the model request them using a tool. |
 | Speech recognition | Use a local model such as SenseVoice or Whisper. For cloud transcription, approve one recording or allow future uploads to the selected service. You can edit the transcript before sending it. |
 | Speech synthesis | Choose a local or cloud voice, or clone a voice locally from a recording you have permission to use. Controls such as speed and emotion depend on the model. |
 
-Check the [model guide](docs/en/models.md) for provider URLs and example model IDs. If you use a gateway, choose the protocol the gateway accepts.
+At OpenAI's official URL, AIgirl uses Responses by default for selected models. You can also choose Chat Completions manually. The [model guide](docs/en/models.md) covers provider URLs, protocol choices and common errors.
 
 Chats and media are stored on your computer. Cloud providers receive any messages, images, and memories included in a request. Cloud transcription sends the recording, while cloud synthesis sends the text to read and the voice settings. Each request may incur charges. The Voice plugin includes audio decoding and sherpa-onnx. Supply your own local models as described in [Voice setup](docs/en/voice/README.md).
 
@@ -106,11 +121,8 @@ The host owns sessions, messages, and media. Plugins add tools, commands, and pa
 
 ## Roadmap
 
-- **Proactive conversations.** A companion could follow up on something you mentioned a few days ago, like asking whether your gardenia has bloomed yet. You would control how often it checks in and set quiet hours.
 - **More model adapters.** Add support for more local models and providers, with a compatibility table for images, tool calling, and reasoning settings.
 - **Plugin development.** Provide starter templates and debugging tools for trying out plugins in an isolated conversation.
-
-Longer term, the goal is to share one conversation engine, history, and plugin system across multiple clients, so you can switch interfaces and continue yesterday's conversation.
 
 ## License
 

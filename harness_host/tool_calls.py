@@ -94,7 +94,7 @@ class ToolCalls:
 
             media_id = None
             source = self.interactive.input_source if self.interactive else None
-            token = _dispatch.set((self.operation, owner, source) if self.model_owner == "host" else ())
+            token = _dispatch.set((self.operation, owner, source, item["name"], call) if self.model_owner == "host" else ())
             try:
                 if self.interactive is None:
                     self.host.store.tool_transition(call, "running")

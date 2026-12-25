@@ -2,7 +2,7 @@
 
 [English](../../docs/en/sdk/chat.md)
 
-[插件 API v1](../插件接口.md) / 聊天 · [Python 接口](python.md) · [页面消息](pages.md)
+[插件 API v2](../插件接口.md) / 聊天 · [Python 接口](python.md) · [页面消息](pages.md)
 
 [工具示例](#创建一个聊天工具) · [工具选项](#工具的选择与构造) · [即时聊天](#即时聊天) · [引用](#消息引用) · [图片](#图片素材库) · [转写](#语音转写) · [材料](#材料提供方) · [编排](#回合编排) · [事实](#结构化回合事实) · [窗口](#上下文窗口)
 
@@ -17,7 +17,7 @@
   "id": "sample",
   "title": "本地示例",
   "version": "1.0.0",
-  "host_api": 1,
+  "host_api": 2,
   "requires": ["tool", "event", "interactive_reply"],
   "backend": "plugin.py"
 }
@@ -56,7 +56,7 @@ def activate(registry):
 ```text
 registry.tool(name, factory, *, when=None, description=None, interactive=False,
               available=None, args_schema=None, title=None, definition_mode="factory",
-              requires_tools=None, produces_media=None)
+              requires_tools=None, produces_media=None, event=False)
 ```
 
 1. 宿主按启停状态、聊天模式、`when` 及工具依赖筛选。
@@ -95,13 +95,22 @@ registry.tool(name, factory, *, when=None, description=None, interactive=False,
 
 一组文字的成功回执按送达顺序列出 `message_ids`。转换改变正文时，`changed` 按消息 ID 返回实际发布内容。没有改写时，回执只需给出消息标识。
 
-用户连发或伴侣续发时，宿主根据实例设置等待，并在发送前再次检查插话，等待期间不调用模型。用户插话后，已派发的工具继续结算，尚未派发的旧请求收到 `input_advanced`。已提交的消息保留，后续请求只读取成功送达的部分。
+用户连发或伴侣续发时，宿主根据实例设置等待，并在发送前再次检查插话。用户插话后，已派发的工具继续结算，尚未派发的旧请求收到 `input_advanced`。已提交的消息保留，后续请求只读取成功送达的部分。
 
 即时输入使用接收操作 ID，助手气泡使用回复操作 ID。同步聊天的两条消息共享发送操作和回复 ID。需要在消息提交后更新索引时，使用[发布事件](python.md#事件订阅)。
 
+### 事件回合
+
+获准的会话任务可以提议一次没有新用户消息的即时聊天。其他插件参与这种聊天时，在清单中声明 `event_turn`，并按需为每个 `tool`、`context`、`fact`、`turn_policy` 或 `transform` 登记传入 `event=True`。默认值为 `False`。提供工具或材料本身不授予提议资格。任务接口见[后台任务](python.md#后台任务)。
+
+- 在工具筛选和编排解析时就能读取 `ctx.trigger`。普通聊天为 `"normal"`，事件回合为 `"event"`。工具及正文转换还需支持即时聊天。宿主按声明、任务授权和当前配置筛选工具，再核对依赖。未授权 `send_media` 时，依赖它的准备工具不会进入 `ctx.list_tools()`。
+- 需要外发的工具在 `available(ctx)` 中对每个实际目标调用 `ctx.declare_external(target)`。在事件回合准备发出请求时，用同一个目标和本次调用的唯一编号调用 `ctx.authorize_external(target, call_id)`。检查失败须停止外发。实际派发后用同一编号报告用量。用户更换服务时要重新核对当前选择和授权。
+- 事件回合中 `ctx.turn.input`、`ctx.turn.input_created_at` 和 `ctx.dispatch_input()` 都为 `None`。历史以本轮受理时确认的末条为界。可引用可见历史，不能引用 `current`。有效新消息会开启普通用户回合，已发布的内容保留。
+- 首条消息发布前，模型可用空参数单独调用宿主工具 `stay_silent` 结束本轮。即使预设要求工具发送也可选择安静。仅显式选择安静能以零气泡成功收尾。已派发的模型和外部服务请求仍按实际用量结算。
+
 ### 正文转换
 
-`registry.transform(name, handler, *, stage="before_store", interactive=False)` 的回调 `handler(ctx, text)` 返回新字符串。
+`registry.transform(name, handler, *, stage="before_store", interactive=False, event=False)` 的回调 `handler(ctx, text)` 返回新字符串。
 
 | 阶段 | 调用时机 |
 | --- | --- |
@@ -169,13 +178,13 @@ registry.transcriber("cloud", "云端转写（可能收费）", cloud_handler,
 
 ## 回合快照
 
-`ctx.turn` 是本次聊天或预览的只读快照。可读取 `operation_id, session_id, role_id, model_id, mode, input, tools, limits, now, input_created_at`。预览时操作 ID 为空。步骤信息包含 `max, used, reserved_for_main, source`。模型限制有对应的数据来源，未知值为 `None`。
+`ctx.turn` 是本次聊天或预览的只读快照。可读取 `operation_id, session_id, role_id, model_id, mode, trigger, input, tools, limits, now, input_created_at`。预览时操作 ID 为空。步骤信息包含 `max, used, reserved_for_main, source`。模型限制有对应的数据来源，未知值为 `None`。
 
 首步材料中的 `history()`、`history(message_id)` 和 `history_page()` 都截止在起始输入之前。起始输入由编排单独放入，后续输入按提交顺序追加。
 
 ## 材料提供方
 
-`registry.context(name, provider, *, when=None, source=None)` 为聊天提供文字。`provider(ctx)` 可返回字符串、`None`、材料对象或材料序列。普通材料对象提供 `text, position`，可附 `source_message_ids`。位置可选 `before_history` 和 `before_current_input`。
+`registry.context(name, provider, *, when=None, source=None, event=False)` 为聊天提供文字。`provider(ctx)` 可返回字符串、`None`、材料对象或材料序列。普通材料对象提供 `text, position`，可附 `source_message_ids`。位置可选 `before_history` 和 `before_current_input`。基础编排在事件回合把后者放在系统事件之前。
 
 下列代码在 `activate` 中登记一条公开材料，供编排插件按 ID 放到历史之前。
 
@@ -195,9 +204,27 @@ def activate(registry):
 - 通过 `source` 公开来源时声明 `material_sources`，用 `MaterialSource(title, position="before_history", readable=True, copyable=False)`。宿主分配 `插件ID.登记名`。公开材料用字符串或对象，显式位置应与声明一致，可提供稳定且唯一的 `item_id`。
 - `readable=False` 时预览和编排看不到正文，宿主仍能按引用把材料交给模型。只有可读材料才能设 `copyable=True`。
 
+在 [`plugin.json`](../插件接口.md#清单和入口约定) 的 `material_help` 中按登记短名补充说明。例如，上面的 `registry.context("name", …)` 对应以下清单片段。
+
+```json
+{
+  "material_help": {
+    "name": {
+      "description": "告诉模型当前伴侣的名字。",
+      "usage": "默认随前置材料放在历史之前，也可在预设中单独调整位置。",
+      "example": "当前伴侣的名字是小夏。"
+    }
+  }
+}
+```
+
+只有已公开且匹配当前条件的来源才会出现在[材料目录](../../api/turns.md#查询可用材料)中。说明随目录项的 `help` 返回，读取目录不会调用提供方。示例仅供展示。要看当前伴侣的实际内容，可用 `harness:turn-preview` 预览含该来源的临时编排，仍受 `preview` 和 `readable` 限制。
+
+编排回调读取原文。宿主在编排完成后为角色、材料、策略返回的系统正文和标注添加[模型输入标签](../../api/turns.md#模型输入标签)，再计算上下文预算。插件直接提供正文和有意义的标题即可。预览界面复制材料时，读取可复制消息的 `copy_text`，避免把外层来源标签保存成预设内容。内容分区不改变权限。
+
 ## 回合编排
 
-声明 `turn_policy`，登记 `registry.turn_policy(name, resolve, assemble)`。两个回调都只读。`ctx.turn_policy_references(name, option=None)` 列出选择了本插件策略及指定选项的伴侣。
+声明 `turn_policy`，登记 `registry.turn_policy(name, resolve, assemble, *, event=False)`。两个回调都只读。`ctx.turn_policy_references(name, option=None)` 列出选择了本插件策略及指定选项的伴侣。
 
 ### 解析设置
 
@@ -214,11 +241,11 @@ def activate(registry):
 
 ### 组装消息
 
-`assemble(ctx, settings, inputs)` 收到一组 `TurnInput`。每项都有本轮 `ref`，类型 `kind` 可为 `role`、`material`、`history`、`input`。可读正文在 `text`，公开材料还可能带 `source, item_id, position, status, copyable`。
+`assemble(ctx, settings, inputs)` 收到一组 `TurnInput`。每项都有本轮 `ref`，类型 `kind` 可为 `role`、`material`、`history`、`input`、`event`。可读正文在 `text`，公开材料还可能带 `source, item_id, position, status, copyable`。
 
-返回 `TurnAssembly(items, missing_sources=())`。`items` 按发送顺序放置引用字符串和策略自己的 `PromptMessage(role, text, title)`。本轮输入必须恰好引用一次。重复引用和外部引用都会被拒绝。待执行材料在预览中占位，跳过模型消息转换。
+返回 `TurnAssembly(items, missing_sources=())`。`items` 按发送顺序放置引用字符串和策略自己的 `PromptMessage(role, text, title)`。普通回合必须恰好引用一次 `input`。事件回合没有 `input`，须直接放置一次 `"event"` 字符串，由宿主插入来源为 `host.trigger` 的系统消息。不能把它合并到 `PromptMessage`。缺失或重复会报 `turn_assembly_invalid`。所选策略未适配时返回 `event_policy_unsupported`，保留原选择。待执行材料在预览中占位，跳过模型消息转换。
 
-`PromptMessage` 的 `source_refs` 标记合并正文所引用的历史和当前输入，`name` 可指定兼容 API 名称。`TurnAssembly.diagnostics` 给出预览诊断。声明 `turn_policy_state` 后，可用 `state=PolicyState(key, expected, value)` 提交私有状态。宿主在首次请求模型前比较并写入，冲突时返回 `turn_state_conflict`，预览只读。
+`PromptMessage` 的 `source_refs` 标记合并正文所引用的历史和当前输入，`name` 可指定兼容 API 名称。`TurnAssembly.diagnostics` 给出预览诊断。同时声明 `turn_policy_state` 和 `plugin_storage` 后，可用 `state=PolicyState(key, expected, value)` 提交私有状态。宿主在首次请求模型前比较并写入，冲突时返回 `turn_state_conflict`，预览只读。
 
 ### 生成参数
 
@@ -226,11 +253,15 @@ def activate(registry):
 
 ### 结构化回合事实
 
-提供方声明 `fact_source`，用 `registry.fact(key, version=1, title=..., schema=..., resolve=..., when=...)` 登记 `插件ID.key`。`when` 可按会话、角色、模式筛选。模式 `chat` 适用于全部聊天，也可分别指定 `synchronous` 和 `interactive`。
+提供方声明 `fact_source`，用 `registry.fact(key, version=1, title=..., schema=..., resolve=..., when=..., event=False)` 登记 `插件ID.key`。`when` 可按会话、角色、模式筛选。模式 `chat` 适用于全部聊天，也可分别指定 `synchronous` 和 `interactive`。
 
 `schema` 是内联、有类型的 JSON Schema，支持可空字段、嵌套对象和数组。对象列出 `properties` 并设 `additionalProperties: false`。`resolve(ctx)` 在只读上下文中返回已有且可公开的 JSON。增加可选字段可以沿用版本，修改原字段的类型或语义时升级主版本。
 
-读取方声明 `turn_facts`。`ctx.describe_facts()` 返回名称、主版本、所有者和 schema。原生来源包括 `host.now`、`host.current_input`、`host.history` 和 `host.tools`。下面的查询读取最近三条历史的发布时间。
+读取方声明 `turn_facts`。`ctx.describe_facts()` 返回名称、主版本、所有者和 schema。原生来源包括 `host.now`、`host.trigger`、`host.current_input`、`host.history` 和 `host.tools`。
+
+`host.trigger` v1 提供 `kind, local_now, timezone, last_user_at, last_message_at, since_last_user_seconds, since_last_message_seconds`。两项间隔按 UTC 计算，普通回合截至本轮输入，事件回合截至取时时刻。没有对应历史或时间回拨时，间隔为 `None`。裁剪不会改变这份快照。事件回合读取 `host.current_input` 得到 `{"status":"unavailable","reason":"source"}`，将其设为必需依赖会报 `fact_dependency_unavailable`。
+
+下面的查询读取最近三条历史的发布时间。
 
 ```python
 times = ctx.read_facts({
@@ -256,6 +287,8 @@ times = ctx.read_facts({
 预览可对公开字段取样。策略自己的变量通过 `ctx.preview_binding` 接收只读取样请求，返回 `TurnAssembly.sample={"value": ...}`，宿主按预览设置截短。
 
 ### 上下文窗口
+
+每次事件回合已发布的助手消息单独成组，同轮连发一起保留或移出。系统事件本身不存入历史。随消息标注时，`event` 没有对应的 `step["sources"]` 消息记录。若裁剪后原生 Anthropic 或 Gemini 请求只剩系统说明，宿主返回 `event_history_required`，不会写入预设变量或派发主请求。
 
 `TurnSettings.context_window_tokens` 可收窄窗口。宿主取它和模型窗口中最小的已知值，用随包的 `cl100k_base` 词表离线估算消息与工具开销，预留已知输出，按历史轮次移出较早消息。预览的 `context_budget` 给出估算。未声明 `args_schema` 的工具在预览中只估算名称与描述，正式请求使用实际工具定义。
 

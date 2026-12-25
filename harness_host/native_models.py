@@ -1,4 +1,4 @@
-"""原生 Messages 与 generateContent 到同步 LangChain 执行器的桥接。"""
+"""将原生 Responses、Messages 与 generateContent 接入同步 LangChain 执行器。"""
 
 from typing import Literal
 import json
@@ -31,7 +31,7 @@ def wire_message(message):
 
 
 class NativeChatModel(BaseChatModel):
-    protocol: Literal["anthropic", "gemini"]
+    protocol: Literal["anthropic", "gemini", "openai_responses"]
     model_name: str
     base_url: str
     api_key: SecretStr = Field(exclude=True, repr=False)

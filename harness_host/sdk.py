@@ -1,12 +1,14 @@
-"""插件 API v1。外部插件通过这里声明扩展和使用宿主上下文。"""
+"""插件 API v2。外部插件通过这里声明扩展和使用宿主上下文。"""
 
 from contextvars import ContextVar
+from datetime import datetime
 from dataclasses import dataclass, field
+from functools import cached_property
 import json
 from pathlib import Path
 import re
 from types import MappingProxyType
-from typing import Annotated, Callable, Literal
+from typing import TYPE_CHECKING, Annotated, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from uuid import UUID, uuid4
@@ -25,14 +27,19 @@ from .model_requests import record_model_request as record_model_request
 from .queries import HISTORY_PAGE_SIZE, HistoryQuery, HistorySearch, utc_bound, LogQuery, LogScope, OperationQuery, ToolQuery, UsageQuery
 
 
-HOST_API_VERSION = 1
+if TYPE_CHECKING:
+    from .plugin_storage import PluginStorage
+
+
+HOST_API_VERSION = 2
 OPERATION_READ = "operation_read"
+_proposal = ContextVar("turn_proposal", default=None)
 _dispatch = ContextVar("plugin_tool_dispatch", default=None)
-CAPABILITIES = frozenset({"tool", "page", "action", "event", "history", "private_data", "python_worker",
-                          "session_job", "tool_subturn", "dispatch_input", "model_use_status",
+CAPABILITIES = frozenset({"tool", "page", "action", "event", "history", "plugin_storage", "python_worker",
+                          "session_job", "event_turn", "tool_subturn", "dispatch_input", "model_use_status",
                           "media", "usage", "role", "model", "context", "transform", OPERATION_READ,
                           "command", "placement", "draft", "tool_view", "tool_calls", "turn_preview",
-                          "cancellation", "plugin_paths", "structured_logs", "operation_view", "model_use",
+                          "cancellation", "structured_logs", "operation_view", "model_use",
                           "model_config", "model_connection_catalog", "turn_policy", "material_sources", "page_data",
                           "page_download", "page_state", "interactive_reply", "transcription", "turn_policy_state", "context_window", "history_search",
                           "fact_source", "turn_facts", "window_projection", "tool_catalog", "tool_config", "tool_definitions", "message_quote", "image_library", "candidate_images"})
@@ -308,12 +315,33 @@ class ModelUse:
 
 
 @dataclass(frozen=True)
+class TurnOffer:
+    title: str
+    basis: Literal["standing", "user_action"]
+
+    def __post_init__(self):
+        if not isinstance(self.title, str) or not self.title.strip() or self.basis not in ("standing", "user_action"):
+            raise ValueError("事件回合需要用途标题和授权方式")
+
+
+@dataclass(frozen=True)
+class TurnRequest:
+    request_id: str
+    valid_from: datetime
+    valid_until: datetime
+    expected_last_message_id: str | None
+    grant_revision: str
+    basis_id: str | None = None
+
+
+@dataclass(frozen=True)
 class Command:
     """插件登记的可由宿主调用的命令。"""
 
     scope: str
     handler: Callable
     validator: Draft202012Validator | None
+    control: bool = False
 
 
 @dataclass(frozen=True)
@@ -324,14 +352,6 @@ class Placement:
     label: str
     command: str
     arguments: dict
-
-
-@dataclass(frozen=True)
-class PluginPaths:
-    """本宿主实例内当前插件的私有路径。"""
-
-    data_dir: Path
-    cache_dir: Path
 
 
 @dataclass(frozen=True)
@@ -362,6 +382,8 @@ class Registrar:
         self.models = {}
         self.model_uses = {}
         self.session_jobs = {}
+        self.turn_offers = {}
+        self.event_extensions = set()
         self.roles = {}
         self.contexts = {}
         self.turn_policies = {}
@@ -409,8 +431,23 @@ class Registrar:
 
         return revoke
 
+    def _extension(self, kind, event, registry, name, value):
+        if type(event) is not bool:
+            raise ValueError("event 须为布尔值")
+        revoke = self._register(registry, name, value)
+        if not event:
+            return revoke
+        self.event_extensions.add((kind, name))
+
+        def remove():
+            if registry.get(name) is value:
+                self.event_extensions.discard((kind, name))
+                revoke()
+
+        return remove
+
     def tool(self, name, factory, *, when=None, description=None, interactive=False, available=None, args_schema=None,
-             title=None, definition_mode="factory", requires_tools=None, produces_media=None):
+             title=None, definition_mode="factory", requires_tools=None, produces_media=None, event=False):
         """登记工具 name、执行工厂 factory、选择条件 when 和预览 description，返回撤销函数。"""
         if description is not None and not isinstance(description, str):
             raise ValueError("工具描述须为字符串")
@@ -437,7 +474,7 @@ class Registrar:
                 for segment in target.split("__"):
                     identifier(segment)
             dependencies[mode] = tuple(dict.fromkeys(names))
-        return self._register(self.tools, name, Provider(factory, Selection.parse(when), description=description,
+        return self._extension("tool", event, self.tools, name, Provider(factory, Selection.parse(when), description=description,
                              interactive=interactive, available=available, args_schema=args_schema, title=title,
                              definition_mode=definition_mode, requires_tools=dependencies, produces_media=produces_media))
 
@@ -469,7 +506,7 @@ class Registrar:
     def role(self, name, role):
         return self._register(self.roles, name, role)
 
-    def context(self, name, provider, *, when=None, source=None):
+    def context(self, name, provider, *, when=None, source=None, event=False):
         """登记 name 的材料 provider，when 可声明选择条件及 preview=True，返回撤销函数。"""
         options = dict(when or {})
         preview = options.pop("preview", False)
@@ -477,17 +514,17 @@ class Registrar:
             raise ValueError("preview 须为布尔值")
         if source is not None and not isinstance(source, MaterialSource):
             raise ValueError("公开材料来源须使用 MaterialSource")
-        return self._register(self.contexts, name, Provider(provider, Selection.parse(options), preview, source=source))
+        return self._extension("context", event, self.contexts, name, Provider(provider, Selection.parse(options), preview, source=source))
 
-    def fact(self, key, *, version, title, schema, resolve, when=None):
+    def fact(self, key, *, version, title, schema, resolve, when=None, event=False):
         if type(version) is not int or version < 1 or not isinstance(title, str) or not title.strip() or not callable(resolve):
             raise ValueError("事实来源须有主版本、标题及解析函数")
         spec = FactSource(version, title, public_schema(schema), resolve, Selection.parse(when))
-        return self._register(self.facts, key, spec)
+        return self._extension("fact", event, self.facts, key, spec)
 
-    def turn_policy(self, name, resolve, assemble):
+    def turn_policy(self, name, resolve, assemble, *, event=False):
         """登记可在聊天回合中选用的策略。"""
-        return self._register(self.turn_policies, name, TurnPolicy(resolve, assemble))
+        return self._extension("turn_policy", event, self.turn_policies, name, TurnPolicy(resolve, assemble))
 
     def page_data(self, reader, *, resource=None):
         """登记页面专用只读数据回调。"""
@@ -502,18 +539,20 @@ class Registrar:
             remove()
         return revoke
 
-    def transform(self, name, handler, *, stage="before_store", interactive=False):
+    def transform(self, name, handler, *, stage="before_store", interactive=False, event=False):
         if stage not in TRANSFORM_STAGES or type(interactive) is not bool or (interactive and stage != "before_store"):
             raise ValueError("未知的正文转换阶段")
-        return self._register(self.transforms, name, (stage, handler, interactive))
+        return self._extension("transform", event, self.transforms, name, (stage, handler, interactive))
 
-    def command(self, name, scope, handler, *, input_schema=None):
+    def command(self, name, scope, handler, *, input_schema=None, control=False):
+        if type(control) is not bool or (control and scope != "session"):
+            raise ValueError("控制命令须限定当前会话")
         if scope not in {"global", "session", "message"}:
             raise ValueError("未知的命令范围")
         if input_schema is not None:
             Draft202012Validator.check_schema(input_schema)
         validator = Draft202012Validator(input_schema) if input_schema is not None else None
-        return self._register(self.commands, name, Command(scope, handler, validator))
+        return self._register(self.commands, name, Command(scope, handler, validator, control))
 
     def placement(self, placement, name, label, command, *, arguments=None):
         if placement not in PLACEMENTS or not isinstance(label, str) or not label.strip():
@@ -557,11 +596,24 @@ class Registrar:
             raise ValueError("未知的宿主事件")
         return self._subscribe(self.listeners.setdefault(event_name, {}), listener)
 
-    def session_job(self, name, next_due, run):
+    def session_job(self, name, next_due, run, *, turn=None):
         """登记按伴侣调度的检查和任务。检查只返回带时区的时刻或 None。"""
         if not callable(next_due) or not callable(run):
             raise ValueError("后台任务需要检查与执行函数")
-        return self._register(self.session_jobs, name, (next_due, run))
+        if turn is not None and not isinstance(turn, TurnOffer):
+            raise ValueError("事件回合须登记 TurnOffer")
+        pair = (next_due, run)
+        revoke = self._register(self.session_jobs, name, pair)
+        if turn is None:
+            return revoke
+        self.turn_offers[name] = turn
+
+        def remove():
+            if self.session_jobs.get(name) is pair:
+                self.turn_offers.pop(name)
+                revoke()
+
+        return remove
 
     def on_dispose(self, handler):
         return self._subscribe(self.disposers, handler)
@@ -575,8 +627,11 @@ class Context:
     """公开的本轮插件上下文，宿主绑定所有者、会话和操作。"""
 
     def __init__(self, host, plugin, operation, session, run_model, mode, *, turn=None, message_id=None,
-                 readonly=False, history_upper=None):
+                 readonly=False, history_upper=None, trigger="normal"):
         self._host = host
+        self._trigger = trigger
+        self._external_targets = set()
+        self._confirmed_basis = False
         self._plugin = plugin
         self._run_model = run_model
         self.operation_id = operation
@@ -594,7 +649,7 @@ class Context:
         self._require_facts()
         if self._facts is not None:
             return describe(self._facts.sources)
-        return describe(available_sources(dict(self._host.plugins.active), self.session_id, *self._fact_scope))
+        return describe(available_sources(dict(self._host.plugins.active), self.session_id, *self._fact_scope, trigger=self.trigger))
 
     def _require_facts(self):
         if "turn_facts" not in self._plugin.manifest.requires:
@@ -698,22 +753,19 @@ class Context:
         if OPERATION_READ not in self._plugin.manifest.requires:
             raise PermissionError("插件须声明 operation_read 能力")
 
-    def get(self, key):
-        return self._host.store.private_get(self._plugin.id, key)
+    @cached_property
+    def storage(self) -> "PluginStorage":
+        """本插件在当前实例内的设置、持久目录和缓存。"""
+        from .plugin_storage import PluginStorage
+
+        self._capability("plugin_storage")
+        return PluginStorage(self._host.root, self._plugin.id, readonly=self._readonly)
 
     def turn_policy_references(self, policy, option=None):
         """列出使用本插件策略及可选选项的伴侣。"""
         if policy not in self._plugin.registry.turn_policies:
             raise ValueError("只能查询本插件已登记的编排策略")
         return self._host.store.turn_policy_references(f"{self._plugin.id}.{policy}", option)
-
-    def set(self, key, value):
-        self._require_writable()
-        self._host.store.private_set(self._plugin.id, key, value)
-
-    def compare_set(self, key, expected, value):
-        self._require_writable()
-        return self._host.store.private_compare_set(self._plugin.id, key, expected, value)
 
     def event(self, name, details):
         self._require_writable()
@@ -784,6 +836,62 @@ class Context:
                 "max_steps": self._host.max_steps, "step_source": self._host.step_source,
                 "model_name": option.name if option else None, "limits": limits}
 
+    @property
+    def trigger(self):
+        return self._trigger
+
+    @property
+    def turn_jobs(self):
+        """仅发起插件可在预览、筛选和正式回合中识别本次涉及的任务。"""
+        self._capability("event_turn")
+        proposal = _proposal.get()
+        if self.trigger != "event":
+            return ()
+        if proposal and proposal[0] == self._plugin.id:
+            return proposal[1]
+        request = self.turn_request
+        return (request["job"],) if request else ()
+
+    @property
+    def turn_request(self):
+        self._capability("event_turn")
+        if self.trigger == "event":
+            return self._host.event_turns.request_for(self._plugin.id, self.operation_id)
+        return None
+
+    def turn_grants(self):
+        self._capability("event_turn")
+        return self._host.event_turns.grants(self._plugin, self.session_id)
+
+    def issue_basis(self, job, intent_id, valid_until):
+        self._require_writable()
+        self._capability("event_turn")
+        source = None if self._confirmed_basis else self.dispatch_input()
+        if not self._confirmed_basis and not source:
+            raise PluginError("basis_required", "需要当步用户输入或宿主确认", 403)
+        return self._host.event_turns.issue(self, job, intent_id, valid_until, source)
+
+    def revoke_turn(self, job, request_id=None, basis_id=None):
+        self._require_writable()
+        self._capability("event_turn")
+        dispatch = _dispatch.get()
+        if not (self.mode in ("control", "turn_job") or
+                dispatch and dispatch[:2] == (self.operation_id, self._plugin.id)):
+            raise PluginError("turn_control_required", "需要本插件的正式派发", 403)
+        self._host.event_turns.revoke(self, job, request_id, basis_id)
+
+    def declare_external(self, target):
+        self._capability("event_turn")
+        if not isinstance(target, str) or not target.strip():
+            raise ValueError("外发目标须为非空文字")
+        self._external_targets.add(target)
+
+    def authorize_external(self, target, call_id):
+        self._require_writable()
+        if self.trigger == "event":
+            self._capability("event_turn")
+            self._host.event_turns.external(self, target, call_id)
+
     def dispatch_input(self):
         self._capability("dispatch_input")
         current = _dispatch.get()
@@ -835,10 +943,10 @@ class Context:
     def cancel_requested(self):
         return self._host.cancel_requested(self.operation_id)
 
-    @property
-    def paths(self):
-        """返回当前插件的私有目录路径，仅在执行上下文中创建目录。"""
-        return self._host.plugin_paths(self._plugin.id, create=not self._readonly)
+    def check_cancelled(self, detail: str = "操作已停止") -> None:
+        """在可停止的位置检查本次操作，收到停止请求时抛出 operation_cancelled。"""
+        if self.operation_id is not None:
+            self._host._check_cancel(self.operation_id, detail)
 
     def _require_writable(self):
         if self._readonly:

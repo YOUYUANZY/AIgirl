@@ -67,7 +67,7 @@ After sending, call `GET /native/sessions/{session}/messages/{message}?view=disp
 - For direct input, `attached` means the request included the image. A `skipped` receipt gives a `reason` of `unknown_image_tokens`, `context_budget`, `request_limit`, `unavailable`, or `input_unavailable`.
 - For on-demand access, the tool list on the first request determines the result. Without the image-reading tool, the receipt shows `text`. If the tool is available but the per-image budget is known to be missing, the receipt keeps `tool` with `reason: unknown_image_tokens`. Check [later calls](operations.md#individual-model-calls) to see whether the model subsequently read the picture.
 
-The host uses the new photo's media ID to match it to `model_call.photo_delivery` on the first primary model call. The receipt documents what the host sent. It cannot tell you whether the provider accepted the request or the model understood the image. Quotes, candidates, later tool reads, and resumed replies leave the first result intact. Older messages and messages without request evidence may omit the field. Reading a receipt is free and leaves the `stored` content and candidate counts unchanged.
+The host uses the new photo's media ID to match it to `model_call.photo_delivery` on the first primary model call. The receipt documents what the host sent. It cannot tell you whether the provider accepted the request or the model understood the image. Quotes, candidates, later tool reads, and resumed replies leave the first result intact. Older messages and messages without request evidence may omit the field. Reading a receipt leaves the `stored` content and candidate counts unchanged.
 
 ## Manage library assets
 

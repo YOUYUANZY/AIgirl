@@ -9,3 +9,15 @@ _delivery = _CHAT_PATH.with_name("CHAT_DELIVERY.md").read_text(encoding="utf-8-s
 DELIVERY = dict(section.split("\n", 1) for section in _delivery.removeprefix("## ").split("\n## "))
 if not CHAT:
     raise ValueError(f"模型指令文件为空：{_CHAT_PATH}")
+
+
+def event_prompt(trigger):
+    values = {}
+    for name, value in trigger.items():
+        if value is None:
+            values[name] = "未知"
+        elif name.endswith("_seconds"):
+            values[name] = f"{value} 秒"
+        else:
+            values[name] = value
+    return DELIVERY["event"].format(**values)

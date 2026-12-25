@@ -1,4 +1,4 @@
-# Plugin API v1
+# Plugin API v2
 
 [简体中文](../../../harness_host/插件接口.md)
 
@@ -15,11 +15,16 @@ Choose an API based on what starts the action.
 | Include the current time in each turn | [Material providers](chat.md#material-providers) | [Real time](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/real_time/plugin.py) |
 | Turn a recording into a draft | [Speech transcription](chat.md#speech-transcription) | [Local transcription and upload consent](../api/media.md#transcribe-a-recording) |
 | Manage content on a separate page | [Page messages](pages.md) | [Stickers](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/stickers.md) |
+| Keep settings, files or a database across code updates | [Plugin data](python.md#plugin-data) | [Skills](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/skills.md), [Memory](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/memory.md) |
 | Organize information periodically while the app is open | [Background jobs](python.md#background-jobs) | [Memory](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/memory.md) |
+
+**Moving to v2.** Set `host_api` to `2`. Declare `plugin_storage` and use [`ctx.storage`](python.md#plugin-data) for settings and directories. The old storage methods have been removed. The host rejects v1 plugins at activation and leaves their old host database values untouched. Existing plugin files stay in place. If an old plugin blocks an application update, disable it, restart and then update the host and the plugin.
+
+To propose a chat with no new user message, declare [event turns](python.md#event-turns) and request separate permission for each job.
 
 ## Add a dice button to chat
 
-Click **Roll a die** under **更多工具** (More tools) in the chat composer. A message such as “You rolled a 4.” appears in the timeline. Python generates the number locally, so rolling the die takes no model calls.
+Click **Roll a die** under **更多工具** (More tools) in the chat composer. A message such as “You rolled a 4.” appears in the timeline. Python generates the number locally.
 
 ### 1. Write the manifest
 
@@ -30,7 +35,7 @@ Create an empty `dice/` directory for two UTF-8 files. Start with `plugin.json`.
   "id": "dice",
   "title": "Roll a die",
   "version": "1.0.0",
-  "host_api": 1,
+  "host_api": 2,
   "requires": ["command", "placement"],
   "backend": "plugin.py"
 }
@@ -143,7 +148,7 @@ Each package contains one UTF-8 `plugin.json` file. Its top level is a JSON obje
 | `id` | string | Required. Up to 30 characters, starting with a lowercase ASCII letter. Use lowercase letters and digits with single underscores as separators, as in `chat_history`. Keep the ID across updates. |
 | `title` | string | Required. The plugin list displays this name. It must contain a non-whitespace character. |
 | `version` | string | Required. Three numeric parts and an optional prerelease suffix, such as `1.0.0` or `1.1.0-rc.1`. |
-| `host_api` | integer | Required. Currently `1`. |
+| `host_api` | integer | Required. Currently `2`. |
 | `requires` | string[] | Defaults to `[]`. Use capability names from `capabilities` in `GET /native/status`. |
 | `backend` | string | Path to a `.py` file providing `activate(registry)`. Supply at least one of `backend` and `frontend`. |
 | `frontend` | string | Path to an `.html` file. Also declare `page`. A plugin can have both a frontend and a backend. |

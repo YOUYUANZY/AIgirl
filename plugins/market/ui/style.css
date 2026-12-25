@@ -32,6 +32,7 @@ input[type=checkbox] { width: 17px; height: 17px; margin: 11px 0 0; }
 h3 { font-size: 16px; font-weight: 600; }
 small { margin-left: 9px; font-size: 13px; font-weight: normal; font-variant-numeric: tabular-nums; }
 .state { color: var(--ui-accent); font-size: 13px; }
+.requirements { margin-top: 6px; padding-left: 9px; border-left: 2px solid var(--ui-edge); font-size: 13px; }
 .blocked { color: var(--ui-warning); }
 details { grid-column: 3 / -1; margin-top: 3px; font-size: 13px; }
 summary { color: var(--ui-accent); width: fit-content; }

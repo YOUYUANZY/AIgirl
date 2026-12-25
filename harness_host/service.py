@@ -1,6 +1,7 @@
 """组装原生回合、宿主操作、插件事件和费用归属。"""
 
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -27,26 +28,30 @@ from . import image_inputs
 from .interactive import ExecutionSlot, InteractiveReplies, interactive_capability, native_send_tools
 from .tool_config import ToolConfiguration
 from .logs import native_metadata, runtime_log
-from .model_config import BOOT_MODEL, DEFAULT_USE, ModelCatalog
+from .model_config import BOOT_MODEL, DEFAULT_USE, ModelCatalog, ModelSnapshot
 from .model_directory import directory_url, read_directory
 from .visual_inputs import candidate_image_request
+from .event_turns import EventTurns
 from .model_requests import observe_model_requests
 from .native_models import NativeChatModel
 from .models import CompatibleChatFactory, ReasoningChatOpenAI, apply_delivery_choice, describe_model, reported_model_cost
 from .native_settings import ChatPrompt, PacingSettings, SidebarSettings, TranscriptionSettings
 from .reasoning import effective_reasoning, is_reasoning_block, reasoning_diagnostic
 from .distribution import Distribution
-from .plugins import Plugins
-from .sdk import Context, GENERATION_FIELDS, MEDIA_TYPES, Model, PluginPaths, Role, VisionInput
+from .plugin_storage import PluginStorage
+from .plugins import ActivePlugin, Plugins
+from .sdk import Context, GENERATION_FIELDS, MEDIA_TYPES, Model, Role, VisionInput
 from .store import Store, encode
 from .tool_calls import ToolCalls
-from .turns import MAIN_STEP_RESERVE, prepare_turn, turn_limits
+from .turns import MAIN_STEP_RESERVE, prepare_turn, turn_execution, turn_limits
 from .turn_facts import available_sources, describe
 from .turn_policy import effective_generation, list_sources, reply_delivery, resolve_policy
 
 
 PARTS = {**TEXT_PART_KINDS, "image": PartKind(False, "[图片]"), "audio": PartKind(False, "[音频]")}
 NATIVE_ROLE = Role("默认角色")
+MODEL_RATE_LIMIT = "模型请求受限（HTTP 429），请检查请求频率和可用额度"
+MODEL_SERVICE_UNAVAILABLE = "模型服务暂不可用（HTTP 503），请稍后重试或切换模型"
 
 
 @dataclass(frozen=True)
@@ -137,6 +142,7 @@ class Host:
                                    self.plugins, fake=fake, startup=startup_model, anthropic_limit=anthropic_limit)
         self.model_test_max_output_tokens = model_test_max_output_tokens
         self.interactive = InteractiveReplies(self)
+        self.event_turns = EventTurns(self)
         self.plugins.start()
         self.tool_config = ToolConfiguration(self, native_send_tools)
         self.jobs = SessionJobs(self, Operation)
@@ -177,7 +183,13 @@ class Host:
                 source = Path(frame.filename).resolve()
                 if any(source.is_relative_to(parent) for parent in roots):
                     trace.append({"file": str(source), "function": frame.name, "line": frame.lineno})
-            frames.append({"type": type(chain).__name__, "code": getattr(chain, "code", None), "trace": trace})
+            # SDK 的 code 可能直接来自第三方错误正文。
+            cause = {"type": type(chain).__name__, "code": None, "trace": trace}
+            if isinstance(chain, APIStatusError):
+                cause["provider_http_status"] = chain.status_code
+            else:
+                cause["code"] = getattr(chain, "code", None)
+            frames.append(cause)
             chain = chain.__cause__ or (chain.__context__ if not chain.__suppress_context__ else None)
         self.event(operation, owner, name, {**(fields or {}), "causes": frames}, refs=refs, tags=tags)
 
@@ -223,7 +235,11 @@ class Host:
                 self.failure(operation.id, "host", "operation_failed", error)
                 code = error.code if isinstance(error, HostError) else "execution_failed"
                 status = "cancelled" if code == "operation_cancelled" else "failed"
-                self._finish(operation, status, started, {"code": code})
+                failure = {"code": code}
+                if operation.source == "session_job" and operation.path.startswith("turn-job/"):
+                    failure.update(decision="interrupted", job=operation.path.rpartition(".")[2],
+                                   request_id=None, reply_operation_id=None)
+                self._finish(operation, status, started, failure)
                 if isinstance(error, HostError):
                     raise
                 raise HostError(code, "操作执行失败，请查看操作记录", 500) from error
@@ -266,9 +282,9 @@ class Host:
         state = self.store.operation_state(operation)
         return bool(state and state["status"] == "cancelled")
 
-    def _check_cancel(self, operation):
+    def _check_cancel(self, operation, detail="操作已停止"):
         if self.cancel_requested(operation):
-            raise HostError("operation_cancelled", "操作已停止", 409)
+            raise HostError("operation_cancelled", detail, 409)
 
     def operation_state(self, operation):
         with self._cancellation_lock:
@@ -307,7 +323,8 @@ class Host:
             legacy = plugin.registry.events if name == "reply_published" else {}
             if not general and not legacy:
                 continue
-            context = Context(self, plugin, operation.id, operation.session, None, "event", turn=turn)
+            context = Context(self, plugin, operation.id, operation.session, None, "event", turn=turn,
+                              trigger="event" if operation.path == "event_reply" else "normal")
             for key, listener in (*general.items(), *legacy.items()):
                 try:
                     event = {"operation_id": operation.id, "session_id": operation.session, **payload}
@@ -324,14 +341,6 @@ class Host:
     def notify_stored(self, operation, identifier, reply, *, turn=None):
         for message in self.store.history(operation.session, identifier):
             self.publish_notice(operation, identifier, message["role"], message["ordinal"], reply, turn=turn)
-
-    def plugin_paths(self, owner, *, create):
-        path = self.root / "plugin_files" / owner
-        paths = PluginPaths(path / "data", path / "cache")
-        if create:
-            paths.data_dir.mkdir(parents=True, exist_ok=True)
-            paths.cache_dir.mkdir(parents=True, exist_ok=True)
-        return paths
 
     def report_usage(self, operation, owner, call, *, kind, cost_usd, reported, input_tokens, output_tokens,
                      native_result=False, model_call=None, limits=None):
@@ -361,7 +370,7 @@ class Host:
 
     def _run(self, operation, messages, model, tools, meter, owner, model_id, model_spec, *,
              tool_owners=None, reserve=0, use_id=None, generation=None, interactive=None, images=None,
-             policy_state=None, request_window=None, stop_at_receipt=False):
+             policy_state=None, request_window=None, stop_at_receipt=False, event_subturn=False):
         execution_id = uuid4().hex
         calls = ToolCalls(self, operation, tool_owners or {}, execution_id, owner, interactive=interactive, images=images)
         previous_step = None
@@ -379,18 +388,25 @@ class Host:
             calls.flush()
             budget = None
             name, base_url = describe_model(request.model)
+            after_contact = bool(interactive and interactive.event and interactive.answered is not None)
+            if after_contact:
+                request = request.override(tools=[tool for tool in request.tools if tool.name != "stay_silent"])
             suffix, choice = interactive.delivery_request() if interactive else ((), None)
             if model_settings:
                 request = request.override(model_settings={**request.model_settings, **model_settings})
             request = apply_delivery_choice(request, base_url, choice)
             if request_window is not None:
-                fitted, _, _, budget = request_window.fit(request.messages, request.system_message, suffix=suffix)
+                fitted, _, _, budget = request_window.fit(request.messages, request.system_message, suffix=suffix,
+                                                          after_contact=after_contact)
                 if budget["over_by"]:
                     self.event(operation, owner, "context_window_exceeded", budget)
                     raise HostError("context_window_exceeded", "固定输入、工具和输出预留超过上下文窗口，请调整预设或模型", 422)
                 request = request.override(messages=fitted)
             if interactive is not None:
                 interactive.bind_input(request.messages)
+            call = uuid4().hex
+            if event_subturn or (interactive and interactive.event):
+                self.event_turns.dispatch(operation, model_id, call)
             if previous_step is not None:
                 decision = {**previous_step, "decision": "continue"}
                 if interactive and interactive.correcting_delivery:
@@ -398,13 +414,12 @@ class Host:
                 self.event(operation, owner, "model_step_finished", decision)
             elif policy_state is not None:
                 state_owner, change = policy_state
-                if not self.store.private_compare_set(state_owner, change.key, change.expected, change.value):
+                if not PluginStorage(self.root, state_owner).compare_set(change.key, change.expected, change.value):
                     raise HostError("turn_state_conflict", "预设变量已变化，请重新发送", 409)
                 self.event(operation, state_owner, "turn_state_committed", {})
-            call = uuid4().hex
             previous_step = {"execution_id": execution_id, "call_id": call, "step": meter.model_calls}
             if interactive is not None:
-                previous_step["input_ordinal"] = interactive.seen
+                previous_step["input_ordinal"] = None if interactive.event else interactive.seen
             tool_names = [tool.name for tool in request.tools]
             previews = None
             if interactive is not None:
@@ -457,7 +472,9 @@ class Host:
                 if error.status_code in (401, 403):
                     raise HostError("model_authentication", "请检查模型凭据和访问权限", 502) from error
                 if error.status_code == 429:
-                    raise HostError("model_rate_limit", "模型服务暂时限流，请稍后重试", 502) from error
+                    raise HostError("model_rate_limit", MODEL_RATE_LIMIT, 502) from error
+                if error.status_code == 503:
+                    raise HostError("model_service_unavailable", MODEL_SERVICE_UNAVAILABLE, 502) from error
                 raise HostError("model_rejected", f"模型服务拒绝请求（HTTP {error.status_code}）", 502) from error
 
             # 模型已返回后立即结算，后续工具或发布失败也保留本步用量。
@@ -673,7 +690,9 @@ class Host:
             raise HostError("model_test_connection", "未收到服务商响应，请检查连接", 502) from error
         except APIStatusError as error:
             if error.status_code == 429:
-                raise HostError("model_test_rate_limit", "模型服务暂时限流，请稍后重试", 502) from error
+                raise HostError("model_test_rate_limit", MODEL_RATE_LIMIT, 502) from error
+            if error.status_code == 503:
+                raise HostError("model_test_rejected", MODEL_SERVICE_UNAVAILABLE, 502) from error
             raise HostError("model_test_rejected", "服务商拒绝了模型请求", 502) from error
         finally:
             self.models.release(spec)
@@ -712,6 +731,8 @@ class Host:
             else:
                 use_id = DEFAULT_USE if model_id == BOOT_MODEL else None
                 key, spec = self._model_spec(owner, model_id, snapshot)
+            if operation.path == "event_reply" and key != default_id:
+                raise HostError("event_model_forbidden", "事件回合没有授权此模型", 403)
             private = tools or []
             keep = reserve
             window = None
@@ -728,7 +749,7 @@ class Host:
             reasoning = effective_reasoning(snapshot.reasoning(key), None)
             output, _ = self._run(operation.id, messages, instance(key, spec), private, meter, owner, key, spec,
                                   generation=effective_generation(None, spec, reasoning), reserve=keep, use_id=use_id, tool_owners={t.name: owner for t in private},
-                                  request_window=window, stop_at_receipt=bool(private))
+                                  request_window=window, stop_at_receipt=bool(private), event_subturn=operation.path == "event_reply")
             return output
 
         execute.snapshot = snapshot
@@ -841,6 +862,25 @@ class Host:
         if self._closing.is_set():
             raise HostError("host_stopping", "宿主正在退出", 503)
         prior = self.interactive.store.claim_synchronous(operation.session, operation.id, operation.path, reply_to, image_inputs.identity(image_ref), text)
+        if isinstance(prior, str):
+            with self.interactive._lock, self.chat_model_lock:
+                snapshot = self.models.snapshot()
+                preference = self.store.chat_model_preference(operation.session)
+                _, model_id, spec, _, _ = self.chat_model_for(role_name, snapshot, preference)
+                if expect_basic and interactive_capability(model_id, spec)["available"]:
+                    raise HostError("chat_delivery_changed", "聊天模式已更新，请重发这条消息", 409)
+                image = image_inputs.resolve(self, operation.session, image_ref)
+                image_inputs.model_input(self, operation.session, text, image, spec.vision)
+                self.quote_target(operation.session, reply_to, spec.vision)
+                selected = resolve_policy(self, operation.session, self.store.turn_policy(operation.session),
+                                          role_id=role_name)
+                if expect_basic:
+                    reply_delivery(selected, can_send_text=False)
+                interrupted = prior
+                prior = self.interactive.store.claim_synchronous(operation.session, operation.id, operation.path,
+                            reply_to, image_inputs.identity(image_ref), text, preflight=True)
+                if not prior:
+                    self.interactive.wake_cancelled(interrupted)
         if prior is not None:
             return prior
         try:
@@ -876,25 +916,22 @@ class Host:
         model = instance(model_id, spec)
         self.event(operation.id, "host", "turn_model_bound", {"role_id": role_name, "model_id": model_id, "use_id": use_id})
 
-        prepared = prepare_turn(
-            self, operation.session, operation.id, model_text, role_name, role, model_id, spec, meter, subturn,
-            policy=selected, generation=generation, input_quote=input_quote, raw_input=text)
-        if image:
-            media_id = image.payload["media_id"]
-            prepared.images.current[media_id] = image.payload["bytes"]
-            prepared.images.queue(image_inputs.user_parts(text, image), "input")
-        if reply_to and spec.vision and spec.vision.mode == "user":
-            quoted = self.store.history(operation.session, reply_to)[0]
-            prepared.images.queue(quoted["parts"], "input", quoted=True)
-        owners = {item["tool_id"]: item["owner"] for item in prepared.plan["tools"]}
-        self.event(operation.id, "host", "turn_started", {"role": role_name, "tool_count": len(prepared.tools)})
-        try:
+        with turn_execution(subturn) as bind_runner:
+            prepared = prepare_turn(
+                self, operation.session, operation.id, model_text, role_name, role, model_id, spec, meter, bind_runner,
+                policy=selected, generation=generation, input_quote=input_quote, raw_input=text)
+            if image:
+                media_id = image.payload["media_id"]
+                prepared.images.current[media_id] = image.payload["bytes"]
+                prepared.images.queue(image_inputs.user_parts(text, image), "input")
+            if reply_to and spec.vision and spec.vision.mode == "user":
+                quoted = self.store.history(operation.session, reply_to)[0]
+                prepared.images.queue(quoted["parts"], "input", quoted=True)
+            owners = {item["tool_id"]: item["owner"] for item in prepared.plan["tools"]}
+            self.event(operation.id, "host", "turn_started", {"role": role_name, "tool_count": len(prepared.tools)})
             output, tool_call_by_receipt_id = self._run(
                 operation.id, prepared.messages, model, prepared.tools, meter, "host", model_id, spec, tool_owners=owners,
                 use_id=use_id, generation=generation, images=prepared.images, policy_state=prepared.policy_state, request_window=prepared.window)
-        finally:
-            for context in prepared.contexts.values():
-                context._set_model_runner(None)
         original = "\n".join(message.text for message in output if isinstance(message, AIMessage))
 
         tool_media = {}
@@ -938,6 +975,8 @@ class Host:
     def transform(self, stage, text, contexts, *, interactive=False):
         for owner, context in contexts.items():
             for key, (when, handler, live) in context._plugin.registry.transforms.items():
+                if context.trigger == "event" and ("transform", key) not in context._plugin.registry.event_extensions:
+                    continue
                 if stage != when or (interactive and not live):
                     continue
                 try:
@@ -1020,6 +1059,20 @@ class Host:
         self.event(operation.id, "host", "session_renamed", {"session_id": operation.session, "name": name})
         return {"operation_id": operation.id, **session}
 
+    @contextmanager
+    def plugin_execution(self, operation: Operation, plugin: ActivePlugin, mode: str, *,
+                         message_id: str | None = None, snapshot: ModelSnapshot | None = None) -> Iterator[Context]:
+        """为一次独立回调绑定模型和用量，回调结束即收回执行入口。"""
+        if snapshot is None:
+            snapshot = self.models.snapshot()
+        _, runner = self._runner(operation, Metering(self.max_steps), snapshot,
+                                 *snapshot.resolve(DEFAULT_USE, preview=True), default_use=DEFAULT_USE)
+        context = Context(self, plugin, operation.id, operation.session, runner, mode, message_id=message_id)
+        try:
+            yield context
+        finally:
+            context._set_model_runner(None)
+
     def action(self, operation, name, message):
         self._session(operation.session)
         self._target_message(operation.session, message)
@@ -1027,11 +1080,8 @@ class Host:
         plugin = self.plugins.active.get(owner)
         if not sep or plugin is None or key not in plugin.registry.actions:
             raise HostError("action_missing", "插件动作当前不可用", 404)
-        snapshot = self.models.snapshot()
-        _, runner = self._runner(operation, Metering(self.max_steps), snapshot,
-                                 *snapshot.resolve(DEFAULT_USE, preview=True), default_use=DEFAULT_USE)
-        context = Context(self, plugin, operation.id, operation.session, runner, "action", message_id=message)
-        result = plugin.registry.actions[key].invoke(context, message)
+        with self.plugin_execution(operation, plugin, "action", message_id=message) as context:
+            result = plugin.registry.actions[key].invoke(context, message)
         return {"operation_id": operation.id, "result": result}
 
     def _target_message(self, session, message):
@@ -1056,19 +1106,16 @@ class Host:
             if not upload_target or (not confirm_upload and self.transcriptions.read().get(provider) != spec.upload_target):
                 raise HostError("transcription_confirmation_required", "请确认向所选服务发送本段录音", 409)
             details.update(upload_target=spec.upload_target, authorization="once" if confirm_upload else "persistent")
-        snapshot = self.models.snapshot()
-        _, runner = self._runner(operation, Metering(self.max_steps), snapshot,
-                                 *snapshot.resolve(DEFAULT_USE, preview=True), default_use=DEFAULT_USE)
-        context = Context(self, plugin, operation.id, operation.session, runner, "transcription")
-        self._check_cancel(operation.id)
-        self.event(operation.id, plugin.id, "transcription_received", details)
-        text = spec.handler(context, audio, mime)
+        with self.plugin_execution(operation, plugin, "transcription") as context:
+            self._check_cancel(operation.id)
+            self.event(operation.id, plugin.id, "transcription_received", details)
+            text = spec.handler(context, audio, mime)
         if not isinstance(text, str) or not text.strip():
             raise HostError("speech_not_recognized", "没有识别到文字", 422)
         self._session(operation.session)
         return {"operation_id": operation.id, "text": text.strip()}
 
-    def command(self, operation, name, arguments, message):
+    def command(self, operation, name, arguments, message, *, confirm_basis=False):
         owner, sep, key = name.partition(".")
         plugin = self.plugins.active.get(owner)
         spec = plugin.registry.commands.get(key) if sep and plugin else None
@@ -1084,16 +1131,26 @@ class Host:
         if spec.validator and not spec.validator.is_valid(arguments):
             raise HostError("command_arguments_invalid", "参数不符合插件登记的命令 schema", 422)
         self._check_cancel(operation.id)
-        snapshot = self.models.snapshot()
-        _, runner = self._runner(operation, Metering(self.max_steps), snapshot,
-                                 *snapshot.resolve(DEFAULT_USE, preview=True), default_use=DEFAULT_USE)
-        context = Context(self, plugin, operation.id, operation.session, runner, "command", message_id=message)
-        self.event(operation.id, owner, "command_invoked", {"command": key, "scope": spec.scope,
-                                                            "message_id": message})
-        result = spec.handler(context, arguments)
+        if spec.control:
+            context = Context(self, plugin, operation.id, operation.session, None, "control")
+            context._confirmed_basis = confirm_basis
+            execution = nullcontext(context)
+        else:
+            execution = self.plugin_execution(operation, plugin, "command", message_id=message)
+        with execution as context:
+            self.event(operation.id, owner, "command_invoked", {"command": key, "scope": spec.scope,
+                                                                "message_id": message})
+            try:
+                result = spec.handler(context, arguments)
+            finally:
+                if spec.control:
+                    context._confirmed_basis = False
+                    context._readonly = True
         self._check_cancel(operation.id)
 
         if isinstance(result, dict) and "publish" in result:
+            if spec.control:
+                raise HostError("control_publication_forbidden", "控制命令不能发布消息", 403)
             payload = result["publish"]
             if not operation.session or not isinstance(payload, dict) or not isinstance(payload.get("parts"), (list, tuple)):
                 raise HostError("invalid_publication", "发布须指定当前会话及部件")
@@ -1119,4 +1176,7 @@ class Host:
         if plugin is None or not plugin.manifest.frontend:
             raise HostError("page_missing", "插件页面当前不可用", 404)
         self._session(session)
-        return {"session_id": session, "data": self.store.private_get(name, f"page:{session}")}
+        data = None
+        if "plugin_storage" in plugin.manifest.requires:
+            data = PluginStorage(self.root, plugin.id, readonly=True).get(f"page:{session}")
+        return {"session_id": session, "data": data}

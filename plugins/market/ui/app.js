@@ -24,7 +24,7 @@ function describe(row) {
   const list = element("dl");
   const range = "≥ " + row.min_app + (row.max_app ? " 且 < " + row.max_app : "");
   const fields = [
-    ["插件 ID", row.id], ["适用本体", range], ["使用条件", row.requirements],
+    ["插件 ID", row.id], ["适用本体", range],
     ["版本说明", row.changes], ["许可", row.license], ["源码地址", row.source_url],
   ];
   for (const [term, value] of fields) {
@@ -61,13 +61,14 @@ function card(row) {
   title.append(element("small", version + " · " + size(row.bytes)));
   const info = element("div");
   info.append(title, element("p", row.description));
+  if (row.requirements) info.append(element("p", row.requirements, "requirements"));
   if (row.installed_version) {
     const status = [];
     if (row.origin === "local") status.push("本地 ZIP " + row.installed_version);
     if (row.origin === "project") status.push("项目源码 " + row.installed_version);
     if (row.running_version) status.push("正在使用 " + row.running_version);
     if (!row.enabled) status.push("已停用");
-    else if (row.pending_restart) status.push("重启后使用 " + row.installed_version);
+    else if (row.pending_restart) status.push("已保存 " + row.installed_version);
     else if (!row.running_version) status.push("未运行，请到「已安装」查看");
     info.append(element("p", status.join(" · "), "state"));
   }
@@ -98,7 +99,8 @@ function card(row) {
 function render() {
   const list = el("results");
   const term = el("search").value.trim().toLowerCase();
-  const matches = rows.filter(row => [row.title, row.id, row.description].some(text => text.toLowerCase().includes(term)));
+  const matches = rows.filter(row => [row.title, row.id, row.description, row.requirements]
+    .some(text => text?.toLowerCase().includes(term)));
   const groups = new Map();
   for (const row of matches) {
     const section = view === "updates" ? (row.action === "update" ? "可更新" : "暂时无法更新")
@@ -127,7 +129,10 @@ el("recommended").onclick = () => {
   for (const row of rows.filter(recommended)) chosen.add(row.id);
   showSelection();
 };
-el("search").oninput = render;
+el("search").oninput = () => {
+  render();
+  el("results").scrollTop = 0;
+};
 el("clear").onclick = () => {
   chosen.clear();
   showSelection();

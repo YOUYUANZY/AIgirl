@@ -4,7 +4,7 @@
 
 [HTTP 接口](接口文档.md) / [预览](#预览模型输入) · [编排选择](#选择编排) · [工具配置](#工具配置) · [错误处理](#错误处理)
 
-在预设编辑器中，最常见的问题是某条历史、指令或工具有没有进入模型输入。先用预览查看本次组装结果，再决定是否保存。这里的读取、预览和保存均不调用模型。
+保存预设前，可以先预览一次请求，核对模型将收到的历史消息、指令和工具。
 
 ## 预览模型输入
 
@@ -35,6 +35,22 @@
 | `reply_delivery` | 即时预览返回 `auto` 或 `tools`。严格工具发送时，末尾有 `ref=host:reply_delivery` 的系统说明，计入输入预算。 |
 
 即时回放可能把助手调用和紧邻的工具回执（`kind: "tool_result"`、`role: "tool"`）列成多项，或返回带发送信息的公开历史引用。每组只占一个公开历史 ID。
+
+### 模型输入标签
+
+`messages[].text` 展示对应步骤发给模型的正文。宿主在预算计算前给系统消息添加成对标签。各段按原来的顺序发送，模型接口合并系统消息时也能看到边界。
+
+| 标签 | 对应内容 |
+| --- | --- |
+| `<system_card>`、`<tools>`、`<delivery>` | 即时聊天系统卡、可用工具名、发送要求。没有工具时省略名称列表。工具定义和回执仍按原协议传递。 |
+| `<role>` | 角色自带的指令，可能为空而不产生消息。 |
+| `<material source="skills.guides" title="技能">` | 一条插件材料。公开来源用 `source` 区分，未公开的材料只标标题。 |
+| `<preset title="聊天语气">`、`<annotation title="时间">` | 策略生成的系统正文及随消息添加的标注。 |
+| `<event>`、`<delivery_record>` | 主动会话的宿主事件、已发布消息的发送记录或继续回复记录。 |
+
+这些标签用于标明来源。属性值按 HTML 实体转义，分区内与宿主标签冲突的起始尖括号写作 `&lt;`。真实对话的用户和助手正文、原生工具参数及回执不套这些标签。工具名随本步能力变化，首步预览仍按当时可用的工具计算。
+
+`materials[].text` 沿用材料原文。已就绪、可读且允许复制的材料会在 `messages[]` 中额外返回 `copy_text`，值为该条目的无标签原文，复制到编辑器时优先使用它。限读和待执行材料无此字段，其消息正文仍为 `null`。
 
 ### 检查上下文预算
 
@@ -69,9 +85,31 @@
 | 接口 | 查询参数与结果 |
 | --- | --- |
 | `GET /native/turn-catalog` | 可传 `session`（伴侣 UUID）、`role`（默认 `native`）、`delivery`（默认 `synchronous`，可选 `interactive`）。返回 `facts`、`materials`、`generation`、`delivery`。每条事实描述含 `id`、`owner`、`version`、`title`、`schema`。 |
-| `GET /native/sessions/{session}/material-sources` | 可传 `role`，默认 `native`。每个来源含 `id`、`title`、`position`、`preview`、`readable`、`copyable`。 |
+| `GET /native/sessions/{session}/material-sources` | 可传 `role`，默认 `native`。返回该伴侣可用的材料来源数组。 |
 
-目录只读取描述，无需执行解析或材料回调。省略伴侣时可查通用结构，模型参数未知时 `generation` 为 `null`。
+两个接口都只列出运行中且符合查询条件的公开来源。`turn-catalog` 的 `materials` 与 `material-sources` 的数组项都含 `id`、`title`、`position`、`preview`、`readable`、`copyable`。运行包提供来源说明时，另有 `help`，含 `description` 和可选的 `usage`、`example`，均为公开纯文本。未提供时省略 `help`。
+
+目录只读取描述，不执行材料回调。`turn-catalog` 省略伴侣时可查通用结构，模型参数未知时 `generation` 为 `null`。指定的会话不存在返回 404，UUID 格式错误返回 422。
+
+### 单独预览一种材料
+
+`help.example` 是静态示例。要查看当前伴侣的实际内容，在预设和现实时间插件运行时，向 [`POST /native/sessions/{session}/turn-preview`](#预览模型输入) 提交以下临时编排。它不会保存预设、改变当前选择、发消息或调用模型。
+
+```json
+{
+  "text": "我回来了。",
+  "assembly": {
+    "policy": "presets.preset",
+    "option": "draft",
+    "draft": {
+      "name": "单独预览现实时间",
+      "blocks": [{"kind": "source", "source": "real_time.local_time"}, {"kind": "input"}]
+    }
+  }
+}
+```
+
+在 200 响应的 `materials` 中按 `source` 筛选原文。`preview=false` 的来源标为 `pending`，`readable=false` 的来源不返回正文。即使允许预览，也可能没有匹配项，例如首次聊天或距上一条消息还不到默认的 10 分钟。要核对最终位置和标签，请用完整草稿预览并查看 `messages`。
 
 ## 工具配置
 

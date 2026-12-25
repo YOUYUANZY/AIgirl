@@ -10,11 +10,11 @@
 - **模型**把服务商的模型标识与本地显示名、能力和限制关联起来。
 - **用途**决定每类任务调用哪个模型。基础聊天用途为 `default_chat`，每位伴侣还可单独选择。
 
-配置读写不调用模型。查询服务商目录可能访问网络。**提交推理测试会发起最多一次模型调用，可能计费。**
+查询服务商目录可能访问网络。**提交推理测试会发起最多一次模型调用，可能计费。**
 
 ## 设置默认模型
 
-**`GET /native/settings/model`** 返回 `revision`、`base_url`、`model`、`tools`、`timeout_seconds`、`vision`、`has_key`、`connection_id`、`default_model` 和 `error`。已登记的默认模型可以直接编辑。其他来源以启动配置预填，`connection_id` 为 `null`。
+**`GET /native/settings/model`** 返回 `revision`、`base_url`、`model`、`reasoning_protocol`、`effective_protocol`、`tools`、`timeout_seconds`、`vision`、`has_key`、`connection_id`、`default_model` 和 `error`。已登记的默认模型可以直接编辑。其他来源以启动配置预填，`connection_id` 为 `null`。`reasoning_protocol` 是已选策略，`effective_protocol` 是按表单地址和型号解析出的接口，缺少地址或型号时为 `null`。
 
 **`PUT /native/settings/model`** 将连接、登记和默认绑定一起保存。
 
@@ -23,6 +23,7 @@
 | `revision` | GET 返回的非负整数修订。 |
 | `base_url` | HTTP(S) API 根地址，最多 2048 字符。不能带内嵌凭据、查询或片段。 |
 | `model` | 服务商模型名，1–240 个字符。 |
+| `reasoning_protocol` | 可选，取值同下文 `save_connection`，不接受 `null`。省略时同地址保留已选策略，新地址使用 `auto`。 |
 | `tools` | 布尔值，声明是否支持工具调用。 |
 | `timeout_seconds` | 正整数秒。 |
 | `api_key` | 可写入新密钥，须为非空可打印 ASCII，不能含空格。省略或传 `null` 时仅沿用同地址的已有密钥。 |
@@ -37,7 +38,7 @@
 | 字段 | 内容 |
 | --- | --- |
 | `revision`、`error` | 非负整数修订。启动配置异常时 `error` 为 `model_config_invalid`。 |
-| `connections`、`models` | 已登记连接与模型。模型可带 `vision`、`reasoning`。`reasoning_status` 为 `ready`、`unknown`、`unsupported` 或 `unadapted`。 |
+| `connections`、`models` | 连接含 `reasoning_protocol`。登记模型含只读 `effective_protocol`，启动模型和插件提供的模型可省略。模型可带 `vision`、`reasoning`。`reasoning_status` 为 `ready`、`unknown`、`unsupported` 或 `unadapted`。 |
 | `uses` | 每个用途含 `id`、`owner`、`title`、`kind`、`capabilities`、`status`、`model_id` 和 `candidates`。后者列出兼容的模型 ID。 |
 | `inactive_bindings` | 停用用途保留的 `id` 与 `model_id`。 |
 | `companion_models` | 用户手动加入伴侣候选的模型 ID，保持选择顺序。 |
@@ -66,13 +67,17 @@
 
 | `action` | 附加参数 |
 | --- | --- |
-| `save_connection` | `connection` 按上例填写。地址、超时的要求同默认模型设置。`reasoning_protocol` 可省略，取 自动识别 `auto`（默认）、`compatible`、`openai`、`deepseek`、`openrouter`、`glm`、`kimi`、`qwen`、`gemini`、`gemini_openai` 或 `anthropic`。修改已有连接时附 `id`，省略或为空时新建。 |
+| `save_connection` | `connection` 按上例填写。地址、超时的要求同默认模型设置。`reasoning_protocol` 取 `auto`（默认）、`openai_responses`、`openai`、`compatible`、`deepseek`、`openrouter`、`glm`、`kimi`、`qwen`、`gemini`、`gemini_openai` 或 `anthropic`。修改已有连接时附 `id`，省略或为空时新建。 |
 | `save_model` | `model` 对象必填 `name`、`connection_id`、`provider_model`。可选正整数 `max_output_tokens`、`context_window_tokens`，布尔 `tools`，以及 `vision`、`reasoning`。修改时附 `id`，省略或为空时新建。 |
 | `bind` | `use_id` 和 `model_id`。将 `model_id` 设为 `null` 可清空启用用途的选择或移除停用用途的绑定。 |
 | `save_companion_models` | `model_ids` 按用户选择排序，新增模型须可用。重复返回 422 `chat_model_duplicate`。移除仍被伴侣使用且将退出有效候选的模型返回 409 `model_in_use`。 |
 | `delete_model`、`delete_connection` | 指定 `id`。仍被使用时返回 409 和引用位置。 |
 
-`reasoning_protocol` 选择整条连接的请求协议和认证方式。官方 HTTPS 根地址见[模型指南](../docs/models.md)。`gemini` 调用 `POST <base_url>/models/{model}:generateContent`，`anthropic` 调用 `POST <base_url>/messages`，`gemini_openai` 和其余五家直连调用 `POST <base_url>/chat/completions`。未知地址默认使用通用兼容客户端。显式选择仅改变协议，保留保存的根地址。Claude 未登记最大输出时使用 `harness_host.anthropic_max_output_tokens`，旧配置缺此项时可手动登记输出上限。记忆整理使用绑定模型的默认思考设置。
+`reasoning_protocol` 决定连接的请求格式和认证方式，根地址按原值保留。`auto` 在 OpenAI 官方 HTTPS v1 根地址按每个登记模型的 `provider_model` 选择协议，详见[识别范围](../docs/models.md#选择接口协议)。同一自动连接下的不同模型可使用不同协议。显式指定覆盖自动选择，影响这条连接下的所有模型。失败不跨协议重发。
+
+- `openai_responses` 调用 `POST <base_url>/responses`，用 Bearer 认证。`openai` 固定调用 `POST <base_url>/chat/completions`。两者均用 `GET <base_url>/models` 查询目录。
+- `gemini` 调用 `POST <base_url>/models/{model}:generateContent`，`anthropic` 调用 `POST <base_url>/messages`。Claude 未登记最大输出时使用 `harness_host.anthropic_max_output_tokens`，旧配置缺此项时可手动登记输出上限。
+- 其他显式协议和未识别地址的 `compatible` 使用聊天补全。记忆整理使用绑定模型的默认思考设置。
 
 ### 冲突与校验错误
 
@@ -101,12 +106,12 @@
 ## 执行一次推理测试
 
 1. **`GET /native/model-config/test`** 用查询参数 `model_id`、`revision` 读取计划。这里的 `model_id` 是已登记模型的 32 位小写十六进制 ID。启动模型标识 `configured` 不能直接用于测试。
-2. 展示 `model_id`、`revision`、`model`、`base_url`、`text`、`max_output_tokens`、`timeout_seconds`、`max_calls`、`fake` 和 `estimated_cost_usd`。有生效思考设置时另带 `reasoning`。读取计划不发起推理。
+2. 展示 `model_id`、`revision`、`model`、`base_url`、`effective_protocol`、`text`、`max_output_tokens`、`timeout_seconds`、`max_calls`、`fake` 和 `estimated_cost_usd`。有生效思考设置时另带 `reasoning`。读取计划不发起推理。
 3. 确认后再向 **`POST /native/model-config/test`** 提交相同的 `model_id`、`revision` 和 `"confirmed":true`。宿主用计划中的固定短消息和限额执行，独立记账。
 
 成功响应含 `operation_id`、`model_id`、`revision`、`model_calls`、`has_text`、`cost_usd`、`input_tokens`、`output_tokens` 和 `duration_ms`。费用和用量未知时为 `null`。重放已完成的操作编号可取回原结果。
 
-模型缺失返回 404，测试功能不可用为 409。认证失败、连接失败、服务商拒绝为 502，超时为 504。限流返回 502 `model_test_rate_limit`。输出截断、拒绝生成、无效回包分别返回 502 `reply_output_limit`、`model_response_blocked`、`model_response_invalid`。请求不自动重试或跟随重定向。旧版千问的 `max_tokens` 仅限制可见回答，思考可能另计。
+模型缺失返回 404，测试功能不可用为 409。认证失败、连接失败、服务商拒绝为 502，超时为 504。上游 HTTP 429 返回 502 `model_test_rate_limit`，提示核对频率和额度。上游 HTTP 503 仍返回 502 `model_test_rejected`，`detail` 提示服务暂不可用并注明 HTTP 503。输出截断、拒绝生成、无效回包分别返回 502 `reply_output_limit`、`model_response_blocked`、`model_response_invalid`。请求不自动重试或跟随重定向。旧版千问的 `max_tokens` 仅限制可见回答，思考可能另计。
 
 ## 图片与思考能力
 

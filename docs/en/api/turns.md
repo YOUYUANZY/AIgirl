@@ -4,7 +4,7 @@
 
 [HTTP API](README.md) / [Preview](#preview-model-input) · [Policy selection](#choose-an-assembly-policy) · [Tool configuration](#tool-configuration) · [Errors](#error-handling)
 
-When editing a preset, preview the assembled request to check whether a particular message, instruction, or tool reaches the model. You can review the result before saving. Reads, previews, and saves on this page make no model calls.
+When editing a preset, preview the assembled request to check whether a particular message, instruction, or tool reaches the model. You can review the result before saving.
 
 ## Preview model input
 

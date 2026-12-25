@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod activate;
+mod tray;
+
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -19,6 +22,10 @@ fn update_session() -> Option<PathBuf> {
 }
 
 impl Backend {
+    fn command(&self, command: &[u8]) -> bool {
+        self.0.lock().ok().and_then(|mut child| child.stdin.as_mut()?.write_all(command).ok()).is_some()
+    }
+
     fn request_shutdown(&self) {
         if let Ok(mut child) = self.0.lock() {
             // 宿主读到标准输入 EOF 后进入正常退出流程。
@@ -130,6 +137,10 @@ fn start_backend(root: &Path, data: &Path, handle: tauri::AppHandle) -> io::Resu
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             if line == "HARNESS_RESTART" && update_session().is_some() {
                 handle.exit(0);
+            } else if let Some(payload) = line.strip_prefix("HARNESS_TRAY ") {
+                if let Ok(data) = serde_json::from_str(payload) {
+                    let _ = handle.run_on_main_thread(move || tray::receive(data));
+                }
             } else if line == "HARNESS_IN_USE" {
                 let _ = ready.send(Err(io::Error::new(
                     io::ErrorKind::AddrInUse,
@@ -141,6 +152,7 @@ fn start_backend(root: &Path, data: &Path, handle: tauri::AppHandle) -> io::Resu
                 }
             }
         }
+        let _ = handle.run_on_main_thread(tray::disconnected);
     });
     let url = receiver
         .recv_timeout(Duration::from_secs(30))
@@ -154,6 +166,11 @@ fn start_backend(root: &Path, data: &Path, handle: tauri::AppHandle) -> io::Resu
 }
 
 fn main() {
+    if let Ok(root) = project_root() {
+        if data_root(&root).is_ok_and(|data| activate::existing(&data)) {
+            return;
+        }
+    }
     tauri::Builder::default()
         .setup(|app| {
             let root = project_root()?;
@@ -165,13 +182,20 @@ fn main() {
                     let nonce = trial.as_ref().and_then(|path| path.file_name()?.to_str());
                     let session = serde_json::to_string(&nonce)?;
                     let download_prefix = format!("blob:{url}/");
-                    WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
+                    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
                         .title("AIgirl Harness")
                         .inner_size(1100.0, 760.0)
                         .min_inner_size(600.0, 440.0)
                         .data_directory(data.join("webview"))
+                        .initialization_script_for_all_frames(r#"
+                            if (window !== top) window.addEventListener("message", event => {
+                                if (event.source !== parent || event.data?.type !== "harness:hide") return;
+                                document.querySelectorAll("audio,video").forEach(player => player.pause());
+                                document.querySelectorAll("input[type=password]").forEach(key => key.value = "");
+                            });
+                        "#)
                         .initialization_script(format!(
-                            "if (window === top && location.origin === {origin}) {{ window.harnessDownloadResults = true; window.harnessUpdateTrial = {session}; }}"
+                            "if (window === top && location.origin === {origin}) {{ window.harnessDesktop = true; window.harnessDownloadResults = true; window.harnessUpdateTrial = {session}; }}"
                         ))
                         .on_download(move |webview, event| {
                             if let DownloadEvent::Finished { url, path, success } = event {
@@ -190,6 +214,7 @@ fn main() {
                         })
                         .build()?;
                     app.manage(backend);
+                    tray::attach(window, &data, &url);
                     if let Some(dir) = trial {
                         let handle = app.handle().clone();
                         std::thread::spawn(move || {
@@ -228,9 +253,15 @@ fn main() {
                 match event {
                     RunEvent::WindowEvent {
                         label,
-                        event: WindowEvent::CloseRequested { .. },
+                        event: WindowEvent::CloseRequested { api, .. },
                         ..
-                    } if label == "main" => backend.request_shutdown(),
+                    } if label == "main" => {
+                        if tray::hide_on_close() {
+                            api.prevent_close();
+                        } else {
+                            backend.request_shutdown();
+                        }
+                    }
                     RunEvent::Exit => backend.shutdown(),
                     _ => {}
                 }

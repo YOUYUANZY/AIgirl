@@ -2,11 +2,11 @@
 
 [English](../../docs/en/sdk/workers.md)
 
-[插件 API v1](../插件接口.md) / 工作进程 · [清单](../插件接口.md#清单和入口约定) · [命令](python.md#命令与按钮)
+[插件 API v2](../插件接口.md) / 工作进程 · [清单](../插件接口.md#清单和入口约定) · [命令](python.md#命令与按钮)
 
 如果后端要用带 DLL 的库，或者两个插件需要同一个库的不同版本，可以把依赖放进插件自己的工作进程。用户只安装一份 ZIP，宿主按需启动组件。`plugin.py` 继续使用宿主 SDK，组件在自己的进程中导入私有库。
 
-这个示例用 MiniRacer 在本地执行 `6 * 7`。用户第一次请求 `mini_calc.compute` 时才会启动 JavaScript 引擎。成功后收到 `42`，不调用模型。
+这个示例用 MiniRacer 在本地执行 `6 * 7`。用户第一次请求 `mini_calc.compute` 时才会启动 JavaScript 引擎。成功后收到 `42`。
 
 ## 目录和清单
 
@@ -27,7 +27,7 @@ mini_calc/
   "id": "mini_calc",
   "title": "离线计算",
   "version": "1.0.0",
-  "host_api": 1,
+  "host_api": 2,
   "requires": ["command", "python_worker"],
   "backend": "plugin.py",
   "python_workers": {

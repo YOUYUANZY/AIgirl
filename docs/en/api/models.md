@@ -10,7 +10,7 @@ Use `/native/settings/model` to set a default chat model. Use `/native/model-con
 - A **model** links a provider's model ID to a local display name, capabilities, and limits.
 - A **use** determines which model handles a type of task. The basic chat use is `default_chat`. Each companion can also have its own selection.
 
-Reading and saving configuration makes no model calls. Querying a provider's catalog may require network access. **Submitting an inference test makes at most one model call and may incur a charge.**
+Querying a provider's catalog may require network access. **Submitting an inference test makes at most one model call and may incur a charge.**
 
 ## Set the default model
 
@@ -101,7 +101,7 @@ A missing connection returns 404. Missing credentials or a revision conflict ret
 ## Run an inference test
 
 1. Read the plan with **`GET /native/model-config/test`** and the query parameters `model_id` and `revision`. The `model_id` must be a registered model ID of 32 lowercase hexadecimal digits. The startup identifier `configured` cannot be tested directly.
-2. Show `model_id`, `revision`, `model`, `base_url`, `text`, `max_output_tokens`, `timeout_seconds`, `max_calls`, `fake`, and `estimated_cost_usd`. The plan includes `reasoning` when reasoning settings apply. Reading the plan makes no inference request.
+2. Show `model_id`, `revision`, `model`, `base_url`, `text`, `max_output_tokens`, `timeout_seconds`, `max_calls`, `fake`, and `estimated_cost_usd`. The plan includes `reasoning` when reasoning settings apply.
 3. After confirmation, send the same `model_id` and `revision` with `"confirmed":true` to **`POST /native/model-config/test`**. The host uses the fixed short message and limits from the plan and records usage separately.
 
 Success returns `operation_id`, `model_id`, `revision`, `model_calls`, `has_text`, `cost_usd`, `input_tokens`, `output_tokens`, and `duration_ms`. Unknown costs and usage are `null`. Replaying a completed operation ID returns the original result.

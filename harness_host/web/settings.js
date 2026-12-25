@@ -1,3 +1,8 @@
+export function protocolName(protocol) {
+  const options = document.getElementById("basic-protocol").options;
+  return Array.from(options).find(option => option.value === protocol)?.text || protocol || "";
+}
+
 export function setupSettings({api, feedback, runWithErrorFeedback, refreshModel, applyPacing, loadAbout}) {
   const el = id => document.getElementById(id);
   const modelForm = el("basic-model-form");
@@ -5,7 +10,7 @@ export function setupSettings({api, feedback, runWithErrorFeedback, refreshModel
   const pacingForm = el("chat-pacing-form");
   const sections = [...el("settings-view").querySelectorAll("[data-section]")];
   const content = el("settings-view").querySelector(".settings-content");
-  let model, prompt, promptDraft, pacing, generation = 0;
+  let model, protocolAddress, prompt, promptDraft, pacing, pacingDraft, generation = 0;
   const current = version => version === generation && !el("settings-view").hidden;
 
   function showSection(section) {
@@ -30,12 +35,22 @@ export function setupSettings({api, feedback, runWithErrorFeedback, refreshModel
   });
 
   function connectionState() {
-    const sameAddress = el("basic-address").value.trim().replace(/\/+$/, "") === model.base_url;
+    const address = el("basic-address").value.trim().replace(/\/+$/, "");
+    const sameAddress = address === model.base_url;
+    const protocol = el("basic-protocol");
+    if (address !== protocolAddress) {
+      protocolAddress = address;
+      protocol.value = sameAddress ? model.reasoning_protocol : "auto";
+    }
+    const sameProtocol = protocol.value === model.reasoning_protocol;
+    const saved = sameAddress && sameProtocol && el("basic-model").value.trim() === model.model;
+    el("basic-effective-protocol").textContent = saved && model.effective_protocol ?
+      "当前使用 " + protocolName(model.effective_protocol) : "保存后显示实际协议";
     const keep = sameAddress && model.has_key;
     el("basic-key").required = !keep;
     el("basic-key").placeholder = keep ? "已配置 · 留空保留" : "输入 API Key";
     const check = el("check-basic-connection");
-    check.disabled = !model.connection_id || !sameAddress || !!el("basic-key").value;
+    check.disabled = !model.connection_id || !sameAddress || !sameProtocol || !!el("basic-key").value;
     check.title = check.disabled ? "先保存此连接" : "读取已保存连接的模型目录";
   }
   function showImageBudget() {
@@ -45,7 +60,9 @@ export function setupSettings({api, feedback, runWithErrorFeedback, refreshModel
     model = data;
     el("configured-default").textContent = data.error ? "模型配置文件无法读取，请修复后重启" :
       "当前默认 · " + (data.default_model || "未设置");
+    protocolAddress = data.base_url;
     el("basic-address").value = data.base_url;
+    el("basic-protocol").value = data.reasoning_protocol;
     el("basic-model").value = data.model;
     el("basic-tools").checked = data.tools;
     el("basic-vision").value = data.vision?.mode ?? "";
@@ -78,18 +95,6 @@ export function setupSettings({api, feedback, runWithErrorFeedback, refreshModel
     promptDraft = text === prompt.text ? null : {text, revision: promptDraft?.revision ?? prompt.revision};
     promptStatus();
   });
-  function displayPacing(data) {
-    pacing = data;
-    for (const [name, value] of Object.entries(data.settings)) {
-      const field = pacingForm.elements.namedItem(name);
-      if (field.type === "checkbox") field.checked = value;
-      else field.value = value;
-    }
-    el("restore-chat-pacing").disabled = data.source === "config";
-    el("reload-chat-pacing").hidden = true;
-    pacingForm.elements[0].disabled = false;
-    applyPacing(data.settings);
-  }
   async function reload(path, render) {
     const version = generation;
     const data = await api("/settings/" + path);
@@ -105,7 +110,7 @@ export function setupSettings({api, feedback, runWithErrorFeedback, refreshModel
           await action(version);
         } catch (error) {
           if (current(version)) {
-            if (["prompt_conflict", "model_config_conflict", "pacing_conflict"].includes(error.code)) el(conflictButton).hidden = false;
+            if (["prompt_conflict", "model_config_conflict"].includes(error.code)) el(conflictButton).hidden = false;
             throw error;
           }
         } finally {
@@ -132,6 +137,7 @@ export function setupSettings({api, feedback, runWithErrorFeedback, refreshModel
     const key = el("basic-key").value;
     const result = await api("/settings/model", {method: "PUT", source: "native_desktop.settings_model", body: {
       revision: model.revision, base_url: el("basic-address").value.trim(), model: el("basic-model").value.trim(),
+      reasoning_protocol: el("basic-protocol").value,
       tools: el("basic-tools").checked, timeout_seconds: el("basic-timeout").valueAsNumber,
       vision: el("basic-vision").value ? {mode: el("basic-vision").value,
         base_url: el("basic-address").value.trim().replace(/\/+$/, ""), provider_model: el("basic-model").value.trim(),
@@ -191,24 +197,84 @@ export function setupSettings({api, feedback, runWithErrorFeedback, refreshModel
       displayPrompt(data);
     });
   });
-  async function savePacing(version, settings) {
-    const result = await api("/settings/chat-pacing", {method: "PUT", source: "native_desktop.settings_pacing",
-      body: {revision: pacing.revision, settings}});
-    if (current(version)) {
-      displayPacing(result);
-      feedback("聊天节奏已保存。显示设置立即生效，时间设置从下一轮回复生效。");
-    } else applyPacing(result.settings);
-  }
-  listen(pacingForm, "submit", pacingForm, "reload-chat-pacing", version => {
+  const pacingTab = sections.find(button => button.dataset.section === "pacing");
+  const pacingConflict = () => pacingDraft && pacingDraft.revision !== pacing.revision;
+  function pacingStatus() {
     const settings = {};
-    for (const name of Object.keys(pacing.settings)) {
+    let changed = false;
+    for (const [name, saved] of Object.entries(pacing.settings)) {
       const field = pacingForm.elements.namedItem(name);
-      settings[name] = field.type === "checkbox" ? field.checked : field.valueAsNumber;
+      const toggle = field.type === "checkbox";
+      settings[name] = toggle ? field.checked : field.value === "" ? "" : field.valueAsNumber;
+      const title = field.closest("label").firstElementChild;
+      title.querySelector("[data-saved]")?.remove();
+      if (settings[name] === saved) continue;
+      changed = true;
+      const hint = document.createElement("small");
+      hint.dataset.saved = "";
+      hint.textContent = "当前 " + (toggle ? (saved ? "开启" : "关闭") : saved + " " + field.parentElement.textContent.trim());
+      title.append(hint);
     }
-    return savePacing(version, settings);
+    pacingDraft = changed ? {settings, revision: pacingDraft?.revision ?? pacing.revision} : null;
+    pacingTab.toggleAttribute("data-draft", changed);
+    el("pacing-state").classList.toggle("changed", changed);
+    el("pacing-state").textContent = changed ? "未保存 · 仅本窗口" : pacing.source === "config" ? "使用配置默认值" : "已保存";
+    el("pacing-error").textContent = pacingConflict() ? "已存设置有变化，请核对当前值。" : "";
+    el("restore-chat-pacing").disabled = pacing.source === "config";
+    el("restore-chat-pacing").hidden = changed;
+    el("reload-chat-pacing").hidden = !changed;
+    el("save-chat-pacing").hidden = !changed;
+    el("save-chat-pacing").textContent = pacingConflict() ? "覆盖已存设置…" : "保存聊天节奏";
+  }
+  function displayPacing(data) {
+    pacing = data;
+    for (const [name, value] of Object.entries(pacingDraft?.settings ?? data.settings)) {
+      const field = pacingForm.elements.namedItem(name);
+      if (field.type === "checkbox") field.checked = value;
+      else field.value = value;
+    }
+    pacingStatus();
+    pacingForm.elements[0].disabled = false;
+    applyPacing(data.settings);
+  }
+  async function savePacing(settings) {
+    const version = generation;
+    pacingForm.elements[0].disabled = true;
+    el("pacing-state").textContent = "保存中…";
+    el("pacing-error").textContent = "";
+    try {
+      const result = await api("/settings/chat-pacing", {method: "PUT", source: "native_desktop.settings_pacing",
+        body: {revision: pacing.revision, settings}});
+      if (current(version)) {
+        pacingDraft = null;
+        displayPacing(result);
+      } else applyPacing(result.settings);
+    } catch (error) {
+      if (!current(version)) return;
+      pacingStatus();
+      if (error.code === "pacing_conflict") {
+        try {
+          await reload("chat-pacing", displayPacing);
+          if (current(version) && !settings) el("pacing-error").textContent = "已存设置有变化，未恢复默认值。";
+        }
+        catch { if (current(version)) el("pacing-error").textContent = "已存设置有变化，请重新打开设置核对。"; }
+      } else el("pacing-error").textContent = error.detail || error.message;
+    } finally {
+      if (current(version)) pacingForm.elements[0].disabled = false;
+    }
+  }
+  pacingForm.addEventListener("input", pacingStatus);
+  pacingForm.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!pacingDraft || pacingConflict() && !window.confirm("用本窗口的草稿覆盖所有伴侣共用的最新聊天节奏？")) return;
+    void savePacing(pacingDraft.settings);
   });
-  listen(el("restore-chat-pacing"), "click", pacingForm, "reload-chat-pacing", version => savePacing(version, null));
-  el("reload-chat-pacing").onclick = () => runWithErrorFeedback(() => reload("chat-pacing", displayPacing));
+  el("restore-chat-pacing").onclick = () => savePacing(null);
+  el("reload-chat-pacing").onclick = () => {
+    if (!window.confirm("放弃本窗口的聊天节奏修改，恢复当前设置？")) return;
+    pacingDraft = null;
+    displayPacing(pacing);
+  };
   return async (section = "avatars") => {
     generation++;
     showSection(section);

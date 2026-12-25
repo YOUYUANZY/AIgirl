@@ -1,12 +1,13 @@
 """启动 Windows 桌面所用的本地原生宿主。"""
 
 from argparse import ArgumentParser
+import json
 import logging
 import os
 from pathlib import Path
 import socket
 import sys
-from threading import Thread
+from threading import Lock, Thread
 from tomllib import load
 from traceback import extract_tb
 
@@ -21,16 +22,55 @@ from .models import model_factory
 PROJECT = Path(__file__).resolve().parent.parent
 
 
-def stop_with_parent(server, host):
-    """父窗口关闭标准输入管道时，请求 server 正常退出。"""
+def desktop_controls(host):
+    """只有父进程持有控制管道。状态来自已提交的数据，消息只传定位编号。"""
+    lock = Lock()
+
+    def send(**fields):
+        try:
+            sys.stdout.write("HARNESS_TRAY " + json.dumps(fields) + "\n")
+            sys.stdout.flush()
+        except OSError as error:
+            runtime_log("ERROR", "DESKTOP_SIGNAL_FAILED", "桌面通知未送达", component="host.lifecycle",
+                        error_type=type(error).__name__, message_id=fields.get("message_id"))
+
+    def settings():
+        if host.updates.frozen:
+            return
+        with lock:
+            send(**host.event_turns.state())
+
+    def message(session_id, message_id, first):
+        with lock:
+            send(session_id=session_id, message_id=message_id, first=first)
+
+    def command(line):
+        if host.updates.frozen or line not in (b"pause\n", b"resume\n"):
+            return
+        try:
+            host.event_turns.pause(line == b"pause\n")
+        except Exception as error:
+            runtime_log("ERROR", "DESKTOP_CONTROL_FAILED", "切换主动会话暂停状态失败",
+                        component="host.lifecycle", error_type=type(error).__name__)
+            with lock:
+                send(error="无法切换暂停状态，请在设置中核对。")
+
+    host.desktop_settings = settings
+    host.desktop_event = message
+    settings()
+    return command
+
+
+def stop_with_parent(server, host, command):
+    """处理桌面控制请求。关闭管道仍表示彻底退出。"""
     # Windows 的阻塞读取会锁住 CRT 描述符。让监听独占管道，
     # 保持标准输入可供运行时和延迟加载的原生库查询。
     stdin_fd = sys.stdin.fileno()
     with os.fdopen(os.dup(stdin_fd), "rb", buffering=0) as parent_pipe:
         with open(os.devnull, "rb") as empty_input:
             os.dup2(empty_input.fileno(), stdin_fd, inheritable=False)
-        while parent_pipe.read(4096):
-            pass
+        while line := parent_pipe.readline(64):
+            command(line)
     try:
         host.begin_shutdown()
     finally:
@@ -82,7 +122,8 @@ def serve(args, config, data_root):
         print(f"HARNESS_URL http://127.0.0.1:{port}", flush=True)
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port))
         if args.watch_parent:
-            Thread(target=stop_with_parent, args=(server, app.state.host), daemon=True).start()
+            command = desktop_controls(app.state.host)
+            Thread(target=stop_with_parent, args=(server, app.state.host, command), daemon=True).start()
         try:
             server.run(sockets=[listener])
         finally:

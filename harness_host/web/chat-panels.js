@@ -58,10 +58,16 @@ const pageIcons = new Map(Object.entries({
   model_manager: "boxes", skills: "sparkles", tool_manager: "wrench", usage: "chart-no-axes-column", logs: "scroll-text",
 }));
 
-function pageButton(page, open) {
+function pageButton(page, open, status) {
   const item = document.createElement("button");
   item.type = "button";
-  item.textContent = page.title;
+  const label = document.createElement("span");
+  label.textContent = page.title;
+  if (status) {
+    item.setAttribute("aria-label", page.title);
+    label.append(status);
+  }
+  item.append(label);
   item.dataset.page = page.id;
   const icon = document.createElement("i");
   icon.className = "icon " + (pageIcons.get(page.id) ?? "puzzle");
@@ -127,7 +133,7 @@ export function setupPages(pages, api, open) {
   retry.onclick = () => update();
   for (const page of pages) {
     const card = document.createElement("article");
-    const item = pageButton(page, open);
+    const item = pageButton(page, open, document.createElement("small"));
     item.id = "nav-page-" + page.id;
     const pin = document.createElement("button");
     pin.className = "icon-only pin";
@@ -136,7 +142,7 @@ export function setupPages(pages, api, open) {
     card.append(item, pin);
     byId("pages").append(card);
   }
-  if (!pages.length) byId("catalog").firstElementChild.textContent = "暂无可打开的插件页面。可在「已安装」启用插件或安装本地 ZIP。";
+  if (!pages.length) byId("catalog").firstElementChild.textContent = "暂无可打开的插件页面。可在下方启用插件，或在「已安装」导入 ZIP。彻底退出并重新打开应用后生效。";
   render();
   void update();
 }

@@ -8,7 +8,7 @@ function size(bytes) {
   return bytes < 1024 ** 2 ? Math.ceil(bytes / 1024) + " KB" : (bytes / 1024 ** 2).toFixed(1) + " MB";
 }
 
-export function setupDistribution({api, state, appearance, feedback, refreshPlugins, operationKey}) {
+export function setupDistribution({api, state, appearance, feedback, pluginFeedback, refreshPlugins, operationKey}) {
   const frame = el("market-frame");
   const dialog = el("market-confirm");
   const refresh = el("market-refresh");
@@ -16,26 +16,28 @@ export function setupDistribution({api, state, appearance, feedback, refreshPlug
   let busy = false, updating = false, release;
 
   // 下载和取消是独立请求。收到取消回执后仍以原操作的最终结果为准。
-  async function download(panel, path, source, body) {
+  async function download(panel, path, source, body, {prefix = "", onCancel} = {}) {
     const operationId = operationKey();
     const progress = panel.querySelector("progress");
     const label = panel.querySelector("span");
     const cancel = panel.querySelector("button");
+    const status = text => { label.textContent = prefix + text; };
     let timer, finished = false;
     panel.hidden = false;
     progress.removeAttribute("value");
-    label.textContent = "正在准备下载…";
+    status("正在准备下载…");
     cancel.disabled = false;
     cancel.onclick = async () => {
+      onCancel?.();
       cancel.disabled = true;
-      label.textContent = "正在请求取消…";
+      status("正在请求取消…");
       try {
         await api("/operations/" + operationId + "/cancel", {method: "POST", source: "native_desktop.download_cancel"});
-        if (!finished) label.textContent = "已请求取消，等待确认…";
+        if (!finished) status("已请求取消，等待确认…");
       } catch (error) {
         if (finished) return;
         cancel.disabled = error.code === "operation_not_cancellable";
-        label.textContent = cancel.disabled ? "正在确认最终结果…" : "取消请求未送达，请重试。";
+        status(cancel.disabled ? "正在确认最终结果…" : "取消请求未送达，请重试。");
       }
     };
     async function poll() {
@@ -45,10 +47,10 @@ export function setupDistribution({api, state, appearance, feedback, refreshPlug
         if (total > 0) {
           progress.max = total;
           progress.value = received;
-          label.textContent = received >= total ? "正在校验并保存…" : size(received) + " / " + size(total);
+          status(received >= total ? "正在校验并保存…" : size(received) + " / " + size(total));
         }
       } catch {
-        if (!finished && !cancel.disabled) label.textContent = "等待下载进度…";
+        if (!finished && !cancel.disabled) status("等待下载进度…");
       } finally {
         if (!finished) timer = setTimeout(poll, 500);
       }
@@ -170,6 +172,7 @@ export function setupDistribution({api, state, appearance, feedback, refreshPlug
   });
 
   function confirmInstall(items) {
+    const revision = catalog.revision;
     const total = items.reduce((sum, row) => sum + row.bytes, 0);
     el("market-total").textContent = "官方仓库 · " + items.length + " 个插件 · 下载 " + size(total);
     el("market-selection").replaceChildren(...items.map(row => {
@@ -183,34 +186,62 @@ export function setupDistribution({api, state, appearance, feedback, refreshPlug
     }));
     dialog.returnValue = "cancel";
     dialog.onclose = () => {
-      if (dialog.returnValue === "install") void install(items);
+      if (dialog.returnValue === "install") void install(items, revision);
     };
     dialog.showModal();
+    el("market-selection").scrollTop = 0;
   }
 
-  async function install(items) {
-    const body = {revision: catalog.revision, confirmed: true,
-      items: items.map(({id, version, sha256, token}) => ({id, version, sha256, token}))};
+  async function install(items, revision) {
+    const installed = [];
+    let stopped = false, unconfirmed = false, operationId, failure, current;
+    const listVisible = () => state.view === "plugins" && (!el("plugin-management").hidden || !el("catalog").hidden);
     busy = true;
     feedback();
     try {
-      const task = download(el("market-progress"), "/market/install", "native_desktop.market_install", body);
-      showCatalog();
-      const result = await task;
-      const active = result.installed.some(item => item.enabled);
-      const disabled = result.installed.filter(item => !item.enabled).length;
-      const receipt = "已保存 " + result.installed.length + " 个插件。" + (active ? "关闭并重新打开应用后生效。" : "")
-        + (disabled ? disabled + " 个仍停用。" : "");
-      feedback(receipt, false, result.operation_id);
+      for (const [index, item] of items.entries()) {
+        const {id, version, sha256, token, title} = item;
+        current = title;
+        const body = {revision, confirmed: true, items: [{id, version, sha256, token}]};
+        const task = download(el("market-progress"), "/market/install", "native_desktop.market_install", body, {
+          prefix: (index + 1) + "/" + items.length + " " + title + " · ",
+          // 取消可能晚于当前插件提交，仍须阻止开始下一项。
+          onCancel: () => { stopped = true; },
+        });
+        showCatalog();
+        const result = await task;
+        operationId = result.operation_id;
+        installed.push(...result.installed);
+        if (stopped || index === items.length - 1) break;
+        current = null;
+        catalog = await api("/market");
+        if (catalog.revision !== revision) throw new Error("目录已变化，请重新选择。");
+        if (listVisible()) {
+          try { await refreshPlugins(); } catch { /* 列表读取失败不打断安装，结束时再刷新。 */ }
+        }
+      }
     } catch (error) {
-      feedback(error.message, true, error.operationId);
+      if (error.code !== "operation_cancelled") {
+        unconfirmed = Boolean(current && !error.httpStatus);
+        failure = (current ? "「" + current + "」" : "") + (error.detail ?? error.message);
+      }
+      operationId = error.operationId;
     } finally {
       busy = false;
       await readCatalog(false);
-      if (state.view === "plugins" && !el("plugin-management").hidden) {
-        try { await refreshPlugins(); } catch { feedback("请重新打开「已安装」核对结果。", true); }
+      if (listVisible()) {
+        try { await refreshPlugins(); } catch { failure ??= "请重新读取插件状态核对结果。"; }
       }
     }
+    const disabled = installed.filter(item => !item.enabled).length;
+    const remaining = items.length - installed.length;
+    const receipt = (remaining ? "已停止 · " : "")
+      + (unconfirmed ? "已确认保存 " : "已保存 ") + installed.length + " 个插件。"
+      + (remaining ? remaining + (unconfirmed ? " 项待核对。" : " 项未完成。") : "")
+      + (disabled ? disabled + " 个仍停用。" : "")
+      + (installed.length > disabled ? "彻底退出并重新打开后生效。" : "")
+      + (failure ? " " + failure : "");
+    pluginFeedback(receipt, Boolean(failure), operationId, installed.length > disabled);
   }
 
   const check = el("update-check");

@@ -1,5 +1,5 @@
 [distribution]
-development_version = "1.1.0"
+development_version = "1.2.0"
 plugins_url = "https://api.github.com/repos/YOUYUANZY/AIgirl-plugins/releases/latest"
 app_url = "https://api.github.com/repos/YOUYUANZY/AIgirl/releases/latest"
 timeout_seconds = 30

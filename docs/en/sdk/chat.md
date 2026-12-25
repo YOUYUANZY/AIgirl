@@ -2,7 +2,7 @@
 
 [简体中文](../../../harness_host/sdk-docs/chat.md)
 
-[Plugin API v1](README.md) / Chat · [Python API](python.md) · [Page messages](pages.md)
+[Plugin API v2](README.md) / Chat · [Python API](python.md) · [Page messages](pages.md)
 
 [Example tool](#create-a-chat-tool) · [Tool options](#tool-selection-and-construction) · [Interactive chat](#interactive-chat) · [Quotes](#message-quotes) · [Images](#image-libraries) · [Transcription](#speech-transcription) · [Materials](#material-providers) · [Policies](#turn-policies) · [Facts](#structured-turn-facts) · [Window](#context-window)
 
@@ -17,7 +17,7 @@ Create `plugin.json` under `plugins/sample/`.
   "id": "sample",
   "title": "Local example",
   "version": "1.0.0",
-  "host_api": 1,
+  "host_api": 2,
   "requires": ["tool", "event", "interactive_reply"],
   "backend": "plugin.py"
 }
@@ -56,7 +56,7 @@ The local test model calls `sample__greet` once. Open **操作记录** (Operatio
 ```text
 registry.tool(name, factory, *, when=None, description=None, interactive=False,
               available=None, args_schema=None, title=None, definition_mode="factory",
-              requires_tools=None, produces_media=None)
+              requires_tools=None, produces_media=None, event=False)
 ```
 
 1. The host filters tools by enabled state, chat mode, `when` conditions, and tool dependencies.
@@ -95,13 +95,22 @@ The main turn uses the host tools `send_text` and `send_media`. Each send takes 
 
 A successful sequence receipt lists `message_ids` in delivery order. If a transform changed the text, `changed` maps message IDs to the published text. For unchanged messages the receipt only needs the identifiers.
 
-For consecutive user messages or follow-up assistant messages, the host waits according to the instance’s timing settings and checks for interruptions again before sending. Waiting takes no model calls. After an interruption, the host still accounts for tools already dispatched. Older requests awaiting dispatch receive `input_advanced`. Committed messages remain in history, and subsequent requests see only the delivered part of the sequence.
+For consecutive user messages or follow-up assistant messages, the host waits according to the instance’s timing settings and checks for interruptions again before sending. After an interruption, the host still accounts for tools already dispatched. Older requests awaiting dispatch receive `input_advanced`. Committed messages remain in history, and subsequent requests see only the delivered part of the sequence.
 
 Each incoming message in interactive chat uses the ID of the operation that received it. Each assistant message uses the reply operation ID. In synchronous chat both messages share the send and reply IDs. Use [publication events](python.md#event-subscriptions) to update indexes after a message commits.
 
+### Event turns
+
+An authorized session job can propose an interactive chat turn without a new user message. To participate, declare `event_turn` in the manifest and pass `event=True` separately to each compatible `tool`, `context`, `fact`, `turn_policy`, or `transform` registration. The default is `False`. Providing tools or materials grants no permission to start a turn. See [Background jobs](python.md#background-jobs) for the proposal interface.
+
+- `ctx.trigger` is available during tool selection and policy resolution. Ordinary chat uses `"normal"`, event turns use `"event"`. Tools and transforms must also support interactive chat. The host checks compatibility, the job's permissions and current settings before resolving dependencies. For example, if the job lacks permission for `send_media`, tools that depend on it drop out of `ctx.list_tools()`.
+- A tool that sends data externally calls `ctx.declare_external(target)` for each destination in `available(ctx)`. In an event turn, call `ctx.authorize_external(target, call_id)` with the same destination and a unique call ID immediately before dispatch. Stop if the check fails. Report usage under the same ID after dispatch. Recheck both the selected service and the grant when the user changes providers.
+- `ctx.turn.input`, `ctx.turn.input_created_at` and `ctx.dispatch_input()` are all `None`. History ends at the last message confirmed on acceptance. The model can quote visible history. The `current` selector is unavailable. A valid incoming message starts a normal user turn. Already published messages stay in the timeline.
+- Before publishing its first message, the model can end the turn by calling the host tool `stay_silent` alone with empty arguments. This also works with mandatory tool delivery. Only an explicit decision to stay silent completes a turn successfully with zero messages. Model and external requests already dispatched still count toward usage.
+
 ### Text transforms
 
-Register `registry.transform(name, handler, *, stage="before_store", interactive=False)`. The callback `handler(ctx, text)` returns a new string.
+Register `registry.transform(name, handler, *, stage="before_store", interactive=False, event=False)`. The callback `handler(ctx, text)` returns a new string.
 
 | Stage | Timing |
 | --- | --- |
@@ -169,13 +178,13 @@ Use a public host or service identifier that includes the region or workspace wh
 
 ## Turn snapshot
 
-`ctx.turn` is a read-only snapshot of the current chat turn or preview. It exposes `operation_id, session_id, role_id, model_id, mode, input, tools, limits, now, input_created_at`. A preview has no operation ID. Step information includes `max, used, reserved_for_main, source`. Each model limit records its source, with unknown values left as `None`.
+`ctx.turn` is a read-only snapshot of the current chat turn or preview. It exposes `operation_id, session_id, role_id, model_id, mode, trigger, input, tools, limits, now, input_created_at`. A preview has no operation ID. Step information includes `max, used, reserved_for_main, source`. Each model limit records its source, with unknown values left as `None`.
 
 For material providers on the first step, `history()`, `history(message_id)`, and `history_page()` all stop before the initial input. The policy places that input separately. Subsequent inputs are appended in commit order.
 
 ## Material providers
 
-Use `registry.context(name, provider, *, when=None, source=None)` to supply text to a chat. The callback `provider(ctx)` can return a string, `None`, a material object, or a sequence of materials. An ordinary material object supplies `text, position` and optionally `source_message_ids`. Positions are `before_history` and `before_current_input`.
+Use `registry.context(name, provider, *, when=None, source=None, event=False)` to supply text to a chat. The callback `provider(ctx)` can return a string, `None`, a material object, or a sequence of materials. An ordinary material object supplies `text, position` and optionally `source_message_ids`. Positions are `before_history` and `before_current_input`. In an event turn, the default policy places the latter immediately before the system event.
 
 This example registers a public material source in `activate`. A policy can place the material before history by referencing its ID.
 
@@ -197,7 +206,7 @@ def activate(registry):
 
 ## Turn policies
 
-Declare `turn_policy` and register `registry.turn_policy(name, resolve, assemble)`. Both callbacks are read-only. Call `ctx.turn_policy_references(name, option=None)` to list companions using this plugin’s policy and, optionally, a particular option.
+Declare `turn_policy` and register `registry.turn_policy(name, resolve, assemble, *, event=False)`. Both callbacks are read-only. Call `ctx.turn_policy_references(name, option=None)` to list companions using this plugin’s policy and, optionally, a particular option.
 
 ### Resolve settings
 
@@ -214,11 +223,11 @@ In `tools` mode the host appends delivery instructions to each step’s request.
 
 ### Assemble messages
 
-`assemble(ctx, settings, inputs)` receives a sequence of `TurnInput` objects. Each has a turn-local `ref` and a `kind` of `role`, `material`, `history`, or `input`. Readable text appears in `text`. Public materials may also include `source, item_id, position, status, copyable`.
+`assemble(ctx, settings, inputs)` receives a sequence of `TurnInput` objects. Each has a turn-local `ref` and a `kind` of `role`, `material`, `history`, `input`, or `event`. Readable text appears in `text`. Public materials may also include `source, item_id, position, status, copyable`.
 
-Return `TurnAssembly(items, missing_sources=())`. Arrange reference strings and policy-owned `PromptMessage(role, text, title)` objects in `items` in delivery order. Reference the current input exactly once. The host rejects duplicate references and references from outside the turn. In a preview, pending materials keep their place and skip conversion to model messages.
+Return `TurnAssembly(items, missing_sources=())`. Arrange reference strings and policy-owned `PromptMessage(role, text, title)` objects in `items` in delivery order. Reference `input` exactly once in a normal turn. Event turns have no `input`. Include the string `"event"` exactly once so the host can insert a system message from `host.trigger`. The event cannot be merged into a `PromptMessage`. A missing or duplicate reference raises `turn_assembly_invalid`. An incompatible policy raises `event_policy_unsupported` and stays selected. In a preview, pending materials keep their place and skip conversion to model messages.
 
-On a `PromptMessage`, use `source_refs` to identify history and current input combined into a new message. Use `name` for an API-compatible name. `TurnAssembly.diagnostics` supplies preview diagnostics. Declare `turn_policy_state` to submit private state with `state=PolicyState(key, expected, value)`. The host compares and writes before the first model request. A conflict returns `turn_state_conflict`. Previews only read state.
+On a `PromptMessage`, use `source_refs` to identify history and current input combined into a new message. Use `name` for an API-compatible name. `TurnAssembly.diagnostics` supplies preview diagnostics. Declare both `turn_policy_state` and `plugin_storage` to submit private state with `state=PolicyState(key, expected, value)`. The host compares and writes before the first model request. A conflict returns `turn_state_conflict`. Previews only read state.
 
 ### Generation parameters
 
@@ -226,11 +235,15 @@ On a `PromptMessage`, use `source_refs` to identify history and current input co
 
 ### Structured turn facts
 
-A provider declares `fact_source` and registers `plugin_id.key` with `registry.fact(key, version=1, title=..., schema=..., resolve=..., when=...)`. Filter by session, role, or mode with `when`. The `chat` mode covers all chats. Use `synchronous` or `interactive` for a specific delivery mode.
+A provider declares `fact_source` and registers `plugin_id.key` with `registry.fact(key, version=1, title=..., schema=..., resolve=..., when=..., event=False)`. Filter by session, role, or mode with `when`. The `chat` mode covers all chats. Use `synchronous` or `interactive` for a specific delivery mode.
 
 Supply an inline, typed JSON Schema in `schema`. Nullable fields, nested objects, and arrays are supported. List object fields in `properties` and set `additionalProperties: false`. The read-only callback `resolve(ctx)` returns existing JSON data suitable for sharing. Adding optional fields can keep the same version. Increment the major version when changing an existing field’s type or meaning.
 
-Consumers declare `turn_facts`. Call `ctx.describe_facts()` for names, major versions, owners, and schemas. Built-in sources include `host.now`, `host.current_input`, `host.history`, and `host.tools`. This query reads publication times for the last three messages.
+Consumers declare `turn_facts`. Call `ctx.describe_facts()` for names, major versions, owners, and schemas. Built-in sources include `host.now`, `host.trigger`, `host.current_input`, `host.history`, and `host.tools`.
+
+`host.trigger` v1 provides `kind, local_now, timezone, last_user_at, last_message_at, since_last_user_seconds, since_last_message_seconds`. The host calculates intervals in UTC up to the current input time for user turns and the snapshot time for event turns. An interval is `None` when the corresponding history is missing or the clock moved backward. Trimming history leaves this snapshot unchanged. During event turns, reading `host.current_input` returns `{"status":"unavailable","reason":"source"}`. Marking it as required raises `fact_dependency_unavailable`.
+
+This query reads publication times for the last three messages.
 
 ```python
 times = ctx.read_facts({
@@ -256,6 +269,8 @@ A missing or failed required source returns 409 `fact_dependency_unavailable` be
 Previews can sample public fields. For a policy’s own variables, read the sampling request from `ctx.preview_binding` and return `TurnAssembly.sample={"value": ...}`. The host truncates the result according to preview settings.
 
 ### Context window
+
+The host keeps or removes all assistant messages from one event turn as a group. The system event stays out of history. For window annotations, `event` has no corresponding message in `step["sources"]`. If only system instructions remain after trimming for native Anthropic or Gemini requests, the host returns `event_history_required` before committing policy state or dispatching the main request.
 
 A policy can narrow the window with `TurnSettings.context_window_tokens`. The host takes the smallest known limit across this setting and the model window. It estimates message and tool costs offline with the bundled `cl100k_base` vocabulary, reserves known output space, and removes older history a turn at a time. The preview reports `context_budget`. For tools without `args_schema`, it estimates only the name and description. Live requests use the actual tool definitions.
 

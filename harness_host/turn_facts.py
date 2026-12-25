@@ -1,6 +1,7 @@
 """回合事实的公开结构、冻结值和按字段读取。"""
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import cached_property
 import json
 from typing import Annotated
@@ -55,6 +56,14 @@ MESSAGE = {"type": "object", "additionalProperties": False, "properties": {
     "content": field("正文", "string"), "raw": field("原文", "string"), "created_at": STAMP}}
 NATIVE = {
     "host.now": ("当前时间戳（本轮取时）", {**field("本轮取时", "string"), "format": "date-time"}),
+    "host.trigger": ("回合起因与时间", {"type": "object", "additionalProperties": False, "properties": {
+        "kind": field("起因（normal 或 event）", "string"),
+        "local_now": {**field("本地时间", "string"), "format": "date-time"},
+        "timezone": field("本地时区", "string"),
+        "last_user_at": {**STAMP, "title": "最近用户发言时间"},
+        "last_message_at": {**STAMP, "title": "最后一条公开消息时间"},
+        "since_last_user_seconds": field("距最近用户发言秒数", ["integer", "null"]),
+        "since_last_message_seconds": field("距最后公开消息秒数", ["integer", "null"])}}),
     "host.history": ("历史消息", {"type": "array", "items": MESSAGE}),
     "host.tools": ("本轮模型可调用的工具", {"type": "array", "items": {"type": "object",
         "additionalProperties": False, "properties": {"id": field("提供方局部标识", "string"),
@@ -96,10 +105,30 @@ def public_schema(schema):
     return Draft202012Validator(deepcopy(schema), registry=Registry())
 
 
-def available_sources(active, session, role, delivery):
+def available_sources(active, session, role, delivery, *, trigger="normal"):
     return {f"{owner}.{key}": (plugin, spec) for owner, plugin in active.items()
             for key, spec in plugin.registry.facts.items()
-            if spec.selection.matches(session, role, "chat") or spec.selection.matches(session, role, delivery)}
+            if (trigger == "normal" or ("fact", key) in plugin.registry.event_extensions)
+            and (spec.selection.matches(session, role, "chat") or spec.selection.matches(session, role, delivery))}
+
+
+def trigger_fact(turn, last_user_at, last_message_at):
+    local = datetime.fromisoformat(turn.now).astimezone()
+    end = datetime.fromisoformat(turn.input_created_at or turn.now).astimezone(UTC)
+
+    def elapsed(stamp):
+        if not stamp:
+            return None
+        start = datetime.fromisoformat(stamp)
+        if start.tzinfo is None:
+            return None
+        seconds = (end - start.astimezone(UTC)).total_seconds()
+        return int(seconds) if seconds >= 0 else None
+
+    return {"kind": turn.trigger, "local_now": local.isoformat(), "timezone": local.tzname(),
+            "last_user_at": last_user_at, "last_message_at": last_message_at,
+            "since_last_user_seconds": elapsed(last_user_at),
+            "since_last_message_seconds": elapsed(last_message_at)}
 
 
 def describe(sources):
@@ -124,16 +153,18 @@ def project_field(value, schema, path):
 
 
 class FactSnapshot:
-    def __init__(self, turn, history, sources, provider_context, dependencies, input_message=None):
+    def __init__(self, turn, history, sources, provider_context, dependencies, trigger, input_message=None):
         self.sources = sources
         self.dependencies = {dep.id: dep for dep in dependencies}
         self.descriptors = {d["id"]: d for d in describe(sources)}
         self.provider_context = provider_context
         self.history = history
-        self.native = {"host.now": turn.now, "host.current_input": {
-            "id": input_message["id"] if input_message else None, "ref": "input", "role": "user",
-            "seq": input_message["ordinal"] if input_message else None,
-            "content": turn.input, "raw": turn.input, "created_at": turn.input_created_at}}
+        self.native = {"host.now": turn.now, "host.trigger": trigger}
+        if turn.trigger == "normal":
+            self.native["host.current_input"] = {
+                "id": input_message["id"] if input_message else None, "ref": "input", "role": "user",
+                "seq": input_message["ordinal"] if input_message else None,
+                "content": turn.input, "raw": turn.input, "created_at": turn.input_created_at}
         self.native["host.tools"] = [{"id": t["tool_id"].split("__")[-1], "owner": t["owner"],
                                       "name": t["tool_id"]} for t in turn.tools]
         self.results = {}
@@ -160,6 +191,8 @@ class FactSnapshot:
             raw_column = direct.get(path[0]) if len(path) == 1 else None
             value = self.history if raw_column else self.messages
         elif key in NATIVE:
+            if key not in self.native:
+                return {"status": "unavailable", "reason": "source"}
             value = self.native[key]
         else:
             if key not in self.results:

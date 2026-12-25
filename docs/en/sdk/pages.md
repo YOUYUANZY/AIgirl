@@ -4,7 +4,7 @@
 
 The built-in marketplace has a dedicated iframe. Only that window can send catalog selections over its bridge. The host handles confirmation, downloads and registration. Ordinary pages use the API below and cannot supply URLs or replace the application through that bridge.
 
-[Plugin API v1](README.md) / Pages · [Python API](python.md) · [Chat and models](chat.md) · [HTTP API](../api/README.md)
+[Plugin API v2](README.md) / Pages · [Python API](python.md) · [Chat and models](chat.md) · [HTTP API](../api/README.md)
 
 [Example page](#show-the-current-companion) · [Protocol](#message-protocol) · [Page data](#page-data) · [Commands and drafts](#commands-and-drafts) · [Images](#image-picker) · [Tools and models](#tool-and-model-settings) · [Operations and logs](#operations-and-logs) · [Export](#export-json) · [Theming](#themes-and-long-text-editing)
 
@@ -19,7 +19,7 @@ A single HTML page is enough to display information. Under `plugins/companion_in
   "id": "companion_info",
   "title": "Current companion",
   "version": "1.0.0",
-  "host_api": 1,
+  "host_api": 2,
   "requires": ["page"],
   "frontend": "ui/index.html"
 }
@@ -98,7 +98,7 @@ Use `options.response` for a custom response type. The default `options.timeout`
 
 | Use case | Write | Read |
 | --- | --- | --- |
-| Persistent settings per companion | Backend calls `ctx.set(f"page:{ctx.session_id}", value)` | `harness:context.data` |
+| Persistent settings per companion | Declare `plugin_storage` and call `ctx.storage.set(f"page:{ctx.session_id}", value)` | `harness:context.data` |
 | Unsaved edits in this window only | `harness:page-state` with `action: "set"` and `state` | Same message with `action: "get"` |
 | Read details only when an item opens | The backend maintains the data | `harness:page-data` with an optional `resource` |
 
@@ -222,3 +222,9 @@ For long text, use the host’s shared expanded editor. Set `for` to the ID of a
 <textarea id="body"></textarea>
 <expand-field for="body" label="Entry text"></expand-field>
 ```
+
+### Event permissions
+
+Pages declaring `event_turn` can call `HarnessPage.request("harness:event-turn", {session_id, action, jobs, tools, limits})`. The host binds the originating window, current companion, plugin and role. Before enabling jobs it previews the scope and asks the user to confirm the services, potential charges and tray behavior. Declare `turn_preview` to receive full preview contents. Otherwise only preview limits are returned. Pause and resume affect the whole instance.
+
+To confirm a single appointment, send `confirm_basis: true` and a concrete basis_summary through `harness:command` to a session control command. Declining the host prompt skips the command. Discard responses after switching companions.

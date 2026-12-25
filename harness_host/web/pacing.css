@@ -1,0 +1,23 @@
+#pacing-actions {
+  position: sticky; bottom: 0; padding: 11px 14px;
+  background: var(--ui-panel); border: 1px solid var(--ui-edge); border-radius: 14px;
+  box-shadow: 0 -4px 12px color-mix(in srgb, var(--ui-base) 35%, transparent);
+}
+#pacing-actions [role=status] { flex: 1 1 110px; min-width: 0; }
+#pacing-state { font-size: 14px; font-weight: 500; color: var(--ui-success); }
+#pacing-state.changed { color: var(--ui-warning); }
+#pacing-error:not(:empty) { display: block; margin-top: 3px; color: var(--ui-danger); }
+#chat-pacing-form small[data-saved] { color: var(--ui-warning); }
+#chat-pacing-form #typing-options:has([data-saved]) { display: block; }
+#chat-pacing-form input { scroll-margin-bottom: 100px; }
+.settings-nav [data-section=pacing][data-draft]::after {
+  content: ""; flex: 0 0 6px; height: 6px; border-radius: 50%; background: var(--ui-warning);
+}
+@media (max-width: 565px) {
+  #pacing-actions { padding: 10px; gap: 8px; }
+  #pacing-actions button { padding-inline: 8px; }
+  #pacing-actions:has(#pacing-error:not(:empty)) [role=status] { flex-basis: 100%; }
+}
+@media (max-width: 395px) {
+  #pacing-actions [role=status] { flex-basis: 100%; }
+}

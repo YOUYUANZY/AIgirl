@@ -3,7 +3,8 @@ import { setupAvatars } from "./avatars.js";
 import { setupAppearance } from "./appearance.js";
 import { queryParams, runtimeRequests } from "./plugin-reads.js";
 import { setupRecording } from "./recording.js";
-import { setupSettings } from "./settings.js";
+import { setupTray } from "./tray.js";
+import { protocolName, setupSettings } from "./settings.js";
 import { setupDistribution, sourceLabel } from "./market.js";
 
 const byId = (id) => document.getElementById(id);
@@ -34,6 +35,7 @@ function createButton(label, action) {
 }
 
 function feedback(message = "", error = false, operationId = null) {
+  byId("return-draft").hidden = true;
   if (byId("chat-options").open) byId("option-feedback").textContent = message;
   if (byId("sidebar-content").open) byId("sidebar-feedback").textContent = message;
   byId("feedback").textContent = message;
@@ -41,6 +43,24 @@ function feedback(message = "", error = false, operationId = null) {
   const action = byId("view-operation");
   action.hidden = !operationId;
   action.dataset.operation = operationId ?? "";
+}
+
+function pluginFeedback(message, failed, operationId, needsRestart) {
+  const drafts = state.sessions.filter(({id}) =>
+    state.drafts.get(id)?.trim() || state.draftImages.has(id) || state.draftQuotes.has(id));
+  if (!needsRestart || !drafts.length || state.view !== "plugins") {
+    feedback(message, failed, operationId);
+    return;
+  }
+  const first = drafts.find(item => item.id === state.session) ?? drafts[0];
+  const label = drafts.length > 1 ? drafts.length + " 位伴侣有未发内容" : first.name + "的聊天有未发内容";
+  feedback(message + " " + label + "，重启后会清空。", failed, operationId);
+  const back = byId("return-draft");
+  back.textContent = "回到" + first.name + "的聊天";
+  back.hidden = false;
+  back.onclick = () => runWithErrorFeedback(async () => {
+    if (await refreshSessions(first.id)) await chat();
+  });
 }
 
 async function runWithErrorFeedback(action) {
@@ -125,6 +145,7 @@ function navigate(view, title, nav) {
   if (byId("image-dialog").open) byId("image-dialog").close();
   state.view = view;
   state.chat = null;
+  byId("message-receipt")?.remove();
   state.frame = null;
   byId("base-operations").hidden = true;
   byId("page-view").replaceChildren();
@@ -152,7 +173,11 @@ function navigate(view, title, nav) {
 
 function goBack() {
   const destination = sidebarReturn;
+  const pending = state.frame?.pendingSelection;
   const loading = chat();
+  if (pending && pending.session === state.session) {
+    showMessageReceipt(pending, {returning: true});
+  }
   if (destination) {
     byId("sidebar-feedback").textContent = "";
     openPanel(sidebar, byId("sidebar-toggle"));
@@ -185,6 +210,7 @@ async function refreshSessions(preferred) {
       if (await refreshSessions(session.id) && state.view !== "page") await chat();
     });
     item.setAttribute("aria-pressed", String(state.session === session.id));
+    item.dataset.session = session.id;
     item.prepend(avatars.icon(session.id, initial(session.name)));
     item.title = session.name;
     const row = createElement("div", undefined, "session-row");
@@ -198,6 +224,7 @@ async function refreshSessions(preferred) {
     }
     list.append(row);
   }
+  tray.badges();
   avatars.renderEditors();
   renderPlacements(byId("session-extensions"), "session.panel", state.session);
   renderPlacements(byId("composer-extensions"), "composer.actions", state.session);
@@ -288,23 +315,39 @@ function renderPlacements(container, placement, session, message) {
   for (const old of container.querySelectorAll("[data-placement]")) old.remove();
   if (placement !== "settings.entries" && !session) return;
   for (const item of state.extensions.placements.filter((entry) => entry.placement === placement)) {
-    const trigger = createButton(item.label, async () => {
-      const result = await invokeCommand(item.command, item.arguments, session, message);
-      feedback("「" + item.label + "」已完成", false, result.operation_id);
-      if (result.result?.publish && session === state.session) {
-        try { await pollTimeline(state.chat); }
-        catch { feedback("消息已发布，聊天记录暂未刷新。", true, result.operation_id); }
-      }
-    });
+    const trigger = createButton(item.label, () => runPlacement(item, session, message));
     trigger.dataset.placement = item.id;
     container.append(trigger);
   }
 }
 
-async function invokeCommand(id, args, session, message) {
+async function runPlacement(item, session, message) {
+  const chat = state.chat;
+  const page = message && state.extensions.pages.find(page => page.id === item.owner);
+  const selection = item.command === "memory.mark";
+  let result;
+  try {
+    result = await invokeCommand(item.command, item.arguments, session, message?.id);
+  } catch (error) {
+    if (message && chat !== state.chat) return;
+    if (!page || !error.httpStatus) throw error;
+    showMessageReceipt({item, session, page, message}, {error, retry: selection && error.httpStatus === 409});
+    return;
+  }
+  if (message && chat !== state.chat) return;
+  if (page && selection) showMessageReceipt({item, session, page, message});
+  else feedback("「" + item.label + "」已完成", false, result.operation_id);
+  if (result.result?.publish && session === state.session) {
+    try { await pollTimeline(state.chat); }
+    catch { feedback("消息已发布，聊天记录暂未刷新。", true, result.operation_id); }
+  }
+}
+
+async function invokeCommand(id, args, session, message, basis = null) {
   const command = state.extensions.commands.find((item) => item.id === id);
   if (!command) throw new Error("插件命令当前不可用");
   const body = { arguments: args ?? {} };
+  if (basis) Object.assign(body, {confirm_basis: true, basis_summary: basis});
   if (command.scope !== "global") {
     if (!session) throw new Error("请先选择伴侣");
     body.session_id = session;
@@ -465,6 +508,36 @@ function renderDraftQuote() {
   }));
 }
 
+function showMessageReceipt(context, {error, retry, returning} = {}) {
+  const {item, page, message, session} = context;
+  feedback();
+  byId("message-receipt")?.remove();
+  const receipt = createElement("div", undefined, "draft-quote");
+  receipt.id = "message-receipt";
+  const body = createElement("div");
+  body.setAttribute("role", "status");
+  const title = returning ? item.label + " · 待重新选择" : error ? error.detail : "已" + item.label;
+  body.append(createElement("strong", title), createElement("p", quoteExcerpt(message), "quote-excerpt"));
+  receipt.append(body);
+  if (error?.operationId) {
+    receipt.append(createButton("查看日志", () => openOperations(error.operationId)));
+  }
+  if (returning) {
+    receipt.append(createButton("重新选择", () => runPlacement(item, session, message)));
+  } else {
+    receipt.append(createButton("打开" + page.title, () => {
+      visitPage(page, message.id);
+      if (retry) state.frame.pendingSelection = context;
+    }));
+  }
+  const dismiss = createButton("", () => receipt.remove());
+  dismiss.className = "icon-only x";
+  dismiss.title = "收起提示";
+  dismiss.setAttribute("aria-label", dismiss.title);
+  receipt.append(dismiss);
+  byId("send").before(receipt);
+}
+
 async function locateMessage(chat, target, knownMessage) {
   if (!chat) return;
   const focus = element => {
@@ -488,6 +561,7 @@ async function locateMessage(chat, target, knownMessage) {
   let selected;
   for (const item of [...before.items, message, ...after.items]) {
     const row = createElement("article", undefined, "message");
+    row.id = "neighbor-" + item.id;
     row.dataset.role = item.role;
     row.append(messageAvatar(item.role));
     row.append(createElement("strong", item.id === target ? "定位的原消息" : (item.role === "user" ? "我" : "伴侣")));
@@ -498,6 +572,7 @@ async function locateMessage(chat, target, knownMessage) {
   content.replaceChildren(fragment);
   if (!dialog.open) dialog.showModal();
   focus(selected);
+  tray.observe();
 }
 
 function quoteLink(target) {
@@ -560,7 +635,7 @@ function messageCard(message) {
       feedback("「" + action.title + "」已完成", false, result.operation_id);
     }));
   }
-  renderPlacements(actions, "message.actions", message.session, message.id);
+  renderPlacements(actions, "message.actions", message.session, message);
   attachActions(article, actions);
   return article;
 }
@@ -666,6 +741,7 @@ function insertMessages(chat, messages, { earlier = false } = {}) {
   }
   if (earlier) dateLabel(boundary);
   else if (atBottom) timeline.scrollTop = timeline.scrollHeight;
+  tray.observe();
 }
 
 async function earlierMessages(chat) {
@@ -686,7 +762,7 @@ async function earlierMessages(chat) {
 }
 
 function selectedDelivery(chat) {
-  if (chat?.reply?.phase === "running" && !chat.reply.cancel_requested) {
+  if (chat?.reply?.phase === "running" && chat.reply.trigger !== "event" && !chat.reply.cancel_requested) {
     return { role: chat.reply.role_id, interactive: true };
   }
   return nextDelivery(chat);
@@ -806,6 +882,34 @@ async function selectChatModel(modelId, effort) {
   }
 }
 
+function replyFailureText(code) {
+  if (code === "model_service_unavailable" || code === "visual_provider_http_503")
+    return "模型服务暂不可用（HTTP 503），可稍后继续或先切换模型";
+  if (code === "model_rate_limit" || code === "visual_provider_http_429")
+    return "模型请求受限（HTTP 429），请检查请求频率和可用额度";
+  if (/^visual_provider_http_[1-5]\d\d$/.test(code))
+    return "模型服务商拒绝图片请求（HTTP " + code.slice(-3) + "）";
+  return {
+    model_authentication: "请检查模型密钥和访问权限",
+    model_rejected: "模型服务未接受请求，请查看回复记录",
+    step_limit: "本轮已用完模型步骤",
+    operation_cancelled: "回复已停止",
+    reply_delivery_unavailable: "此预设需要支持工具的模型并启用文字发送工具",
+    reply_delivery_missing: "模型未通过发送工具交付本次回复，可继续回复",
+    reply_action_missing: "本轮缺少公开回应",
+    reply_output_limit: "已达输出上限，本轮缺少公开回应",
+    reasoning_replay_missing: "模型缺少继续调用工具所需的思考字段",
+    visual_redirect_rejected: "图片请求被重定向，已停止。请检查模型连接地址。",
+    visual_timeout: "图片请求超时",
+    visual_connection_failed: "图片请求连接失败",
+    host_interrupted: "上次回复中断",
+  }[code] ?? "回复失败";
+}
+
+function needsFirstModel(model) {
+  return !!model?.error && !model.model_id && !model.candidates?.some(option => option.available);
+}
+
 function renderReply(chat) {
   if (state.chat !== chat) return;
   const photoHint = byId("draft-photo-hint");
@@ -815,32 +919,25 @@ function renderReply(chat) {
   const synchronous = Boolean(reply?.synchronous_operation_id);
   const recovery = reply?.phase === "needs_action" && !synchronous;
   const active = reply?.active_model;
-  const interactive = chat && (active && (running || synchronous) ? !synchronous && active.interactive : selectedDelivery(chat).interactive);
+  const interactive = chat && (active && ((running && reply.trigger !== "event") || synchronous) ? !synchronous && active.interactive : selectedDelivery(chat).interactive);
   const native = byId("role").value === "native";
   byId("delivery-mode").textContent = chat ? (interactive ? "即时聊天" : "基础文字模式") : "";
   const status = byId("reply-status");
   status.textContent = running || synchronous ? (reply.cancel_requested ? "正在停止回复…" : reply.queued ? "已收到，等待回复…" : "伴侣正在回复…") :
-    recovery ? ({ step_limit: "本轮已用完模型步骤", operation_cancelled: "回复已停止",
-      reply_delivery_unavailable: "此预设需要支持工具的模型并启用文字发送工具",
-      reply_delivery_missing: "模型未通过发送工具交付本次回复，可继续回复",
-      reply_action_missing: "本轮缺少公开回应", reply_output_limit: "已达输出上限，本轮缺少公开回应",
-      reasoning_replay_missing: "模型缺少继续调用工具所需的思考字段",
-      visual_redirect_rejected: "图片请求被重定向，已停止。请检查模型连接地址。",
-      visual_timeout: "图片请求超时", visual_connection_failed: "图片请求连接失败",
-      host_interrupted: "上次回复中断" }[reply.error_code] ??
-      (/^visual_provider_http_[1-5]\d\d$/.test(reply.error_code) ? "模型服务商拒绝图片请求（HTTP " + reply.error_code.slice(-3) + "）" : "回复失败")) :
-    (native && chat?.model?.error) || (chat && !interactive ? "即时聊天需要支持工具的模型" : "");
+    recovery ? replyFailureText(reply.error_code) :
+    (native && chat?.model?.error) || (chat && !interactive ? "当前可发文字 · 即时聊天需要支持工具的模型" : "");
   const next = native ? chat?.model?.current : null;
   const nextReasoning = native ? chat?.model?.reasoning : null;
   const differs = active && next && (active.id !== next.id || reasoningText(active.reasoning) !== reasoningText(nextReasoning));
   byId("active-chat-model").textContent = differs && (running || synchronous) ?
     `本轮 ${[active.name, reasoningText(active.reasoning)].filter(Boolean).join(" · ")}，下轮 ${[next.name, reasoningText(nextReasoning)].filter(Boolean).join(" · ")}` : "";
-  byId("role").disabled = Boolean((running && !reply.cancel_requested) || synchronous);
+  byId("role").disabled = Boolean((running && reply.trigger !== "event" && !reply.cancel_requested) || synchronous);
   byId("send-message").disabled = Boolean(chat?.modelUpdating || (native && (!chat?.model || chat.model.error) && !running));
   byId("stop-reply").hidden = !running || reply.cancel_requested;
   byId("resume-reply").hidden = !recovery;
   byId("reply-details").hidden = !recovery;
   byId("chat-model-settings").hidden = !chat || !native || (!chat.model?.error && interactive);
+  byId("chat-model-settings").textContent = needsFirstModel(chat?.model) ? "配置默认模型" : "选择模型";
 }
 
 async function updatePhotoReceipts(chat) {
@@ -920,9 +1017,20 @@ async function refreshTurnPolicy() {
   clear.hidden = true;
   byId("turn-policy-name").textContent = "正在读取编排…";
   if (!session) return;
-  const policy = await api(sessionPath(session) + "/turn-policy");
+  current.policyReadFailed = false;
+  let policy;
+  try {
+    policy = await api(sessionPath(session) + "/turn-policy");
+  } catch (error) {
+    if (state.chat !== current || state.view !== "chat") return;
+    current.policyReadFailed = true;
+    byId("turn-policy-name").textContent = "未能读取当前编排";
+    throw error;
+  }
   if (state.chat !== current || state.view !== "chat") return;
-  byId("turn-policy-name").textContent = policy.status === "unavailable" ? "已选编排当前不可用" : "编排 · " + policy.title;
+  const name = state.sessions.find(item => item.id === session)?.name;
+  const title = policy.status === "unavailable" ? "已选编排当前不可用" : policy.title;
+  byId("turn-policy-name").textContent = [name, title].filter(Boolean).join(" · ");
   clear.hidden = policy.status === "base";
 }
 
@@ -932,11 +1040,12 @@ function showPluginTab(tab) {
   }
   byId("catalog").hidden = tab.id !== "catalog-tab";
   byId("plugin-management").hidden = tab.id !== "manage-tab";
+  byId("retry-plugins").hidden = true;
   if (tab.id === "discover-tab" || tab.id === "updates-tab") {
     distribution.openMarket(tab.id === "updates-tab" ? "updates" : "discover");
   } else {
     distribution.closeMarket();
-    if (tab.id === "manage-tab") runWithErrorFeedback(refreshPlugins);
+    runWithErrorFeedback(refreshPlugins);
   }
 }
 
@@ -950,16 +1059,71 @@ for (const button of byId("plugins-view").querySelectorAll(".switch-group button
   button.onclick = () => showPluginTab(button);
 }
 byId("discover-first").onclick = () => byId("discover-tab").click();
+byId("retry-plugins").onclick = () => {
+  feedback();
+  runWithErrorFeedback(refreshPlugins);
+};
 
-async function showPluginChange(message, result) {
-  feedback(message, false, result.operation_id);
-  try { await refreshPlugins(); }
-  catch { feedback(message + " 插件列表暂未刷新。", true, result.operation_id); }
+async function showPluginChange(pluginId, message, operationId, failed = false) {
+  feedback(message, failed, operationId);
+  try {
+    const plugins = await refreshPlugins();
+    if (plugins?.find(plugin => plugin.id === pluginId)?.pending_restart) {
+      pluginFeedback(message, failed, operationId, true);
+    }
+  } catch {
+    feedback(message + " 插件列表暂未刷新。", true, operationId);
+  }
+}
+
+let pluginRequest = 0;
+let savingPlugin = false;
+
+function lockPluginActions() {
+  for (const control of document.querySelectorAll("#catalog input, #other-plugins button, #plugins button")) control.disabled = true;
+}
+
+async function togglePlugin(plugin) {
+  if (savingPlugin) return;
+  if (plugin.enabled && !window.confirm("停用「" + plugin.title + "」？\n重启应用后停止加载，插件数据会保留。\n" +
+    "系统会立即撤销此插件的主动会话授权，并请求停止依赖它的主动回复。重新启用不会恢复授权。")) return;
+  savingPlugin = true;
+  pluginRequest++;
+  lockPluginActions();
+  const operationId = operationKey();
+  let failure;
+  try {
+    await api("/plugins/" + encodeURIComponent(plugin.id), {
+      method: "PUT", source: "native_desktop.plugin_toggle", operationId, body: {enabled: !plugin.enabled},
+    });
+  } catch (error) {
+    failure = error.httpStatus ? error.message : "未收到启停回执，请核对插件状态。";
+  } finally {
+    savingPlugin = false;
+  }
+  // 写入后即使没有收到回执，也要重读。反向切换可能已取消待重启状态。
+  await showPluginChange(plugin.id, failure ?? "已保存「" + plugin.title + "」的启停设置。", operationId, !!failure);
 }
 
 async function refreshPlugins() {
+  if (savingPlugin) return;
+  const request = ++pluginRequest;
+  const retry = byId("retry-plugins");
+  retry.hidden = true;
+  lockPluginActions();
+  let plugins;
+  try {
+    plugins = await api("/plugins");
+  } catch (error) {
+    if (request !== pluginRequest) return;
+    retry.hidden = byId("catalog").hidden && byId("plugin-management").hidden;
+    throw error;
+  }
+  if (request !== pluginRequest) return;
   const list = byId("plugins");
-  const plugins = await api("/plugins");
+  const other = byId("other-plugins");
+  other.querySelector("div").replaceChildren();
+  for (const row of byId("pages").querySelectorAll(".plugin-power")) row.remove();
   list.replaceChildren();
   if (!plugins.length) list.append(createElement("p", "暂无插件。", "empty"));
   for (const plugin of plugins) {
@@ -969,31 +1133,114 @@ async function refreshPlugins() {
     const running = plugin.running_version ? "运行中 " + plugin.running_version : "未运行";
     const runningSource = configured && plugin.running_origin && plugin.running_origin !== plugin.origin
       ? "（" + sourceLabel(plugin.running_origin) + "）" : "";
+    const details = sourceLabel(plugin.origin ?? plugin.running_origin) + " · " + stored + " · " + running
+      + runningSource + (plugin.pending_restart ? " · 等待重启" : "");
+    renderPluginControl(plugin, configured, stored, details);
     card.append(createElement("h3", plugin.title + (plugin.version ? " · " + plugin.version : "")));
-    card.append(createElement("p", sourceLabel(plugin.origin ?? plugin.running_origin) + " · " + stored + " · " + running
-      + runningSource + (plugin.pending_restart ? " · 等待重启" : "")));
+    card.append(createElement("p", details));
     if (plugin.failure) card.append(createElement("p", plugin.failure, "plugin-failure"));
     if (state.frontErrors.has(plugin.id)) card.append(createElement("p", state.frontErrors.get(plugin.id)));
     if (configured) {
-      const endpoint = "/plugins/" + encodeURIComponent(plugin.id);
       const actions = createElement("footer");
-      actions.append(createButton(plugin.enabled ? "停用" : "启用", async () => {
-        const result = await api(endpoint, { method: "PUT", source: "native_desktop.plugin_toggle",
-          body: { enabled: !plugin.enabled } });
-        await showPluginChange("已安排" + (plugin.enabled ? "停用" : "启用") +
-          "「" + plugin.title + "」。关闭并重新打开桌面后生效。", result);
-      }));
+      actions.append(createButton(plugin.enabled ? "停用" : "启用", () => togglePlugin(plugin)));
       if (plugin.installed && plugin.origin !== "builtin") {
+        const endpoint = "/plugins/" + encodeURIComponent(plugin.id);
         actions.append(createButton("卸载", async () => {
           if (!window.confirm("卸载「" + plugin.title + "」的插件代码？已发消息、媒体、账本和插件私有数据会保留。同 ID 插件可读取保留的数据。若有同 ID 项目源码，重启后将加载源码。")) return;
           const result = await api(endpoint, { method: "DELETE", source: "native_desktop.plugin_uninstall" });
-          await showPluginChange("已安排卸载「" + plugin.title + "」的 ZIP。关闭并重新打开桌面后生效。", result);
+          await showPluginChange(plugin.id, "已安排卸载「" + plugin.title + "」的 ZIP。彻底退出并重新打开桌面后生效。", result.operation_id);
         }));
       }
       card.append(actions);
     }
     list.append(card);
   }
+  other.hidden = !other.querySelector("article");
+  return plugins;
+}
+
+function showPluginHelp(plugin, details) {
+  const dialog = byId("plugin-help");
+  const version = plugin.version && plugin.version !== plugin.running_version ? "说明版本 " + plugin.version + " · " : "";
+  byId("plugin-help-title").textContent = plugin.title;
+  byId("plugin-help-status").textContent = version + details + (plugin.failure ? " · 加载异常，请查看「已安装」" : "");
+  const help = plugin.help;
+  byId("plugin-help-description").textContent = help?.description ?? "这个插件没有提供使用说明。";
+  let usage = help?.usage;
+  if (!help) {
+    usage = "请在「已安装」核对来源和运行状态，具体用法可查阅插件作者的说明。";
+    if (plugin.pending_restart) usage = "请彻底退出并重新打开应用，再到「已安装」核对运行状态。";
+    else if (!plugin.enabled && !plugin.failure) usage = "如需启用，请打开卡片右侧的开关，彻底退出并重新打开应用。";
+  }
+  for (const [key, text] of [["usage", usage], ["example", help?.example]]) {
+    const paragraph = byId("plugin-help-" + key);
+    paragraph.textContent = text ?? "";
+    paragraph.parentElement.hidden = !text;
+  }
+  dialog.showModal();
+  byId("plugin-help-content").scrollTop = 0;
+}
+
+function renderPluginControl(plugin, configured, stored, details) {
+  const page = byId("nav-page-" + plugin.id);
+  const card = page?.parentElement ?? createElement("article");
+  if (page) {
+    const name = state.sessions.find(item => item.id === state.session)?.name;
+    const commands = state.extensions.commands.filter(item => item.owner === plugin.id);
+    const personal = commands.length && commands.every(command => command.scope !== "global");
+    const hint = page.querySelector("small");
+    hint.id = "plugin-open-" + plugin.id;
+    const currentHelp = plugin.running_version === plugin.version && plugin.help;
+    hint.textContent = [personal && name ? "打开" + name + "的" + plugin.title : "", currentHelp?.description]
+      .filter(Boolean).join(" · ");
+    hint.classList.add("plugin-summary");
+    if (hint.textContent) page.setAttribute("aria-describedby", hint.id);
+    else page.removeAttribute("aria-describedby");
+  } else {
+    const button = createButton("", () => showPluginHelp(plugin, details));
+    button.setAttribute("aria-label", "查看「" + plugin.title + "」说明");
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-describedby", "plugin-state-" + plugin.id);
+    const guide = createElement("span", "说明", "guide-link");
+    guide.append(createElement("i", undefined, "icon chevron-down"));
+    button.append(createElement("span", plugin.title), guide);
+    if (plugin.help?.description) button.append(createElement("small", plugin.help.description, "plugin-summary"));
+    card.append(button);
+    byId("other-plugins").querySelector("div").append(card);
+  }
+  const row = createElement("div", undefined, "plugin-power");
+  const status = createElement("small");
+  status.id = "plugin-state-" + plugin.id;
+  status.textContent = configured ? "全局" + stored : stored;
+  status.classList.toggle("attention", !!(plugin.pending_restart || plugin.failure || !configured));
+  row.append(status);
+  if (page && plugin.help) {
+    const guide = createButton("说明", () => showPluginHelp(plugin, details));
+    guide.className = "page-help";
+    guide.setAttribute("aria-label", "查看「" + plugin.title + "」说明");
+    guide.setAttribute("aria-haspopup", "dialog");
+    row.prepend(guide);
+  }
+  card.append(row);
+  if (!configured) return;
+  if (plugin.failure) status.textContent = "异常 · 见已安装";
+  else if (plugin.pending_restart) {
+    if (!plugin.enabled) status.textContent = "重启后停用";
+    else status.textContent = plugin.running_version ? "重启后更新" : "重启后启用";
+  }
+  const control = createElement("input");
+  control.type = "checkbox";
+  control.setAttribute("role", "switch");
+  control.dataset.plugin = plugin.id;
+  control.setAttribute("aria-label", "启用「" + plugin.title + "」");
+  control.setAttribute("aria-describedby", status.id);
+  control.checked = plugin.enabled;
+  control.onchange = () => {
+    control.checked = plugin.enabled;
+    runWithErrorFeedback(() => togglePlugin(plugin));
+  };
+  control.title = "全局开关 · 重启后生效";
+  row.append(control);
 }
 
 async function operations(operationId = null) {
@@ -1147,7 +1394,9 @@ function renderDraftImage() {
   if (item) {
     const page = imagePages().find(page => page.id === item.ref?.owner);
     if (item.url || item.ref) box.append(draftThumbnail(item));
-    box.append(createElement("span", item.url || item.ref ? item.name : "正在读取照片…"));
+    const caption = createElement("span", item.url || item.ref ? item.name : "正在读取照片…");
+    if (page) caption.append(createElement("small", item.ref.lore ? "已选梗" : "按当前聊天理解"));
+    box.append(caption);
     if (item.url) {
       const hint = createElement("span", draftPhotoHint(), "hint");
       hint.id = "draft-photo-hint";
@@ -1261,8 +1510,19 @@ function commandRequest(active, request, session) {
   if (active.imageMode && request.message_id != null && request.message_id !== active.imageMessage) {
     throw new Error("请选择当前图片消息");
   }
+  let basis = null;
+  if (request.confirm_basis === true) {
+    if (!active.requires.includes("event_turn") || !session || request.session_id !== session ||
+        typeof request.basis_summary !== "string" || !request.basis_summary.trim()) {
+      throw new Error("需要在当前伴侣下确认本次约定");
+    }
+    basis = request.basis_summary.trim();
+    const name = state.sessions.find(item => item.id === session)?.name;
+    if (!window.confirm("确认让「" + name + "」按这次约定主动联系你？\n" + basis +
+        "\n由 " + active.id + " 安排，届时按已授权的模型和工具执行，可能产生费用。")) throw new Error("已取消约定");
+  }
   return invokeCommand(active.id + "." + request.command, request.arguments, session,
-    request.message_id ?? active.imageMessage ?? state.selectedMessage);
+    request.message_id ?? active.imageMessage ?? state.selectedMessage, basis);
 }
 
 function checkImageRequest(active, request, session) {
@@ -1449,9 +1709,10 @@ async function modelConfigRequest(active, request) {
     if (state.frame !== active) return { cancelled: true };
     const fee = plan.estimated_cost_usd === null ? "未知，可能产生服务商费用" : "$" + plan.estimated_cost_usd;
     const purpose = plan.fake ? "测试本地假模型" : "测试已登记模型的推理";
+    const protocol = plan.effective_protocol ? `\n接口 ${protocolName(plan.effective_protocol)}` : "";
     const reasoning = plan.reasoning ? `\n${reasoningText(plan.reasoning)}` : "";
     const outputNote = /^qwen/i.test(plan.model) ? "\n部分千问型号仅限制可见回答，思考 Token 可能另计。" : "";
-    const message = `${purpose}\n模型 ${plan.model}${reasoning}\n${plan.base_url}\n输入「${plan.text}」\n最多 ${plan.max_calls} 次调用，输出上限 ${plan.max_output_tokens} Token${outputNote}\n预计费用 ${fee}`;
+    const message = `${purpose}\n模型 ${plan.model}${protocol}${reasoning}\n${plan.base_url}\n输入「${plan.text}」\n最多 ${plan.max_calls} 次调用，输出上限 ${plan.max_output_tokens} Token${outputNote}\n预计费用 ${fee}`;
     if (!window.confirm(message)) return { cancelled: true };
     return api("/model-config/test", { method: "POST", source, operationId,
       body: { model_id: plan.model_id, revision: plan.revision, confirmed: true } });
@@ -1459,7 +1720,50 @@ async function modelConfigRequest(active, request) {
   throw new Error("未知的模型配置操作");
 }
 
+async function eventTurnRequest(active, request, session) {
+  if (!active.requires.includes("event_turn") || !session || session !== request.session_id) {
+    throw new Error("请在当前伴侣下管理已登记的联系任务");
+  }
+  const path = sessionPath(session) + "/event-turns/" + encodeURIComponent(active.id);
+  const source = "plugin." + active.id + ".event_turn";
+  const role = byId("role").value || "native";
+  const body = {action: request.action, jobs: request.jobs ?? [], tools: request.tools ?? null,
+    limits: request.limits ?? {}, role};
+  if (body.action === "enable") {
+    body.resident = true;
+    const plan = await api(path, {method: "POST", source, body: {...body, action: "preview"}});
+    if (state.frame !== active || state.session !== session || byId("role").value !== role) {
+      throw new Error("伴侣或角色已切换，请重新预览");
+    }
+    const name = state.sessions.find(item => item.id === session)?.name;
+    const {model, policy, jobs, tools, external, limits} = plan.scope;
+    const purposes = Object.values(jobs).map(item => item.title + (item.basis === "user_action" ? "（仅已确认的约定）" : "（持续授权）"));
+    const services = [model.base_url || "模型提供方未声明地址", ...new Set(Object.values(external).flat())];
+    const {steps, model: tokens} = plan.preview.limits;
+    const summary = [
+      "允许「" + name + "」主动联系你？",
+      active.id + " · " + purposes.join("、"),
+      "角色 " + role + " · 预设 " + (policy?.option || policy?.policy || "基础聊天"),
+      "模型 " + model.name + " · 每轮最多 " + steps.max + " 步，单次输出上限 " + (tokens.max_output_tokens ?? "未知") + " Token",
+      "工具 " + (tools.join("、") || "无"),
+      "会将聊天上下文、选中材料及工具所需内容发送给 " + services.join("、"),
+      "每项任务的每日上限　尝试 " + (limits.attempts ?? "不限") + "　联系 " + (limits.contacts ?? "不限") + "　媒体 " + (limits.media ?? "不限"),
+      "费用未知，可能多次调用并计费。即使保持安静也可能更新预设变量并产生费用。",
+      "在桌面上同时开启关窗留在托盘。隐藏后本实例的其他已授权任务也继续运行，彻底退出才会停止。",
+    ];
+    if (!window.confirm(summary.join("\n"))) throw new Error("已取消授权");
+    Object.assign(body, {revision: plan.revision, confirmed: true, resident: true});
+  }
+  const result = await api(path, {method: "POST", body, source});
+  if (state.frame !== active || state.session !== session) throw new Error("伴侣已切换，请刷新对应伴侣的授权状态");
+  if (result.preview && !active.requires.includes("turn_preview")) {
+    result.preview = {limits: result.preview.limits};
+  }
+  return result;
+}
+
 const pageRequests = {
+  "harness:event-turn": {handle: eventTurnRequest},
   ...runtimeRequests(api),
   "harness:command": {handle: commandRequest},
   "harness:draft": {handle: draftRequest},
@@ -1534,6 +1838,7 @@ for (const [trigger, panel] of [
     byId("option-feedback").textContent = "";
     byId("sidebar-feedback").textContent = "";
     openPanel(byId(panel), byId(trigger));
+    if (panel === "chat-options" && state.chat?.policyReadFailed) runWithErrorFeedback(refreshTurnPolicy);
     if (trigger === "switch-session") byId("sessions").querySelector('[aria-pressed="true"]')?.focus();
   });
 }
@@ -1541,7 +1846,8 @@ byId("chat-tab").addEventListener("click", () => runWithErrorFeedback(goBack));
 byId("plugins-tab").addEventListener("click", () => runWithErrorFeedback(plugins));
 const avatars = setupAvatars({api, state, initial});
 const appearance = setupAppearance({api, state, avatars, initial, feedback});
-const distribution = setupDistribution({api, state, appearance, feedback, refreshPlugins, operationKey});
+const distribution = setupDistribution({api, state, appearance, feedback, pluginFeedback, refreshPlugins, operationKey});
+const tray = setupTray({api, state, feedback, runWithErrorFeedback, recording, refreshSessions, chat, checkTimeline});
 const loadSettings = setupSettings({api, feedback, runWithErrorFeedback, loadAbout: distribution.loadAbout, applyPacing: settings => {
   const changed = state.extensions.split_chat_lines !== settings.split_lines;
   state.extensions.split_chat_lines = settings.split_lines;
@@ -1747,7 +2053,7 @@ byId("resume-reply").addEventListener("click", () => runWithErrorFeedback(async 
     const known = summary?.known_cost_usd ?? "0";
     const cost = summary?.unknown_cost_calls ? "已知 $" + known + "，另有未知费用" : "$" + known;
     const items = record.publication?.published_count ?? 0;
-    if (!window.confirm(`上次已发 ${items} 条，费用 ${cost}。继续回复会使用新的模型步骤，重新执行生成工具可能收费。`)) return;
+    if (!window.confirm(`上次已发 ${items} 条，费用 ${cost}。继续回复会用当前模型重新请求，消耗额度，模型和生成工具可能收费。`)) return;
     if (chat.resumption?.previous !== previous) chat.resumption = { previous, operation: operationKey(), request: 0 };
     await api(sessionPath(chat.session) + "/reply-resumptions", {
       method: "POST", source: "native_desktop.resume_reply", operationId: chat.resumption.operation,
@@ -1760,7 +2066,7 @@ byId("resume-reply").addEventListener("click", () => runWithErrorFeedback(async 
 }));
 byId("chat-model-settings").addEventListener("click", () => {
   const item = state.extensions.pages.find(page => page.id === "model_manager");
-  if (item) visitPage(item);
+  if (item && !needsFirstModel(state.chat?.model)) visitPage(item);
   else runWithErrorFeedback(() => settings("model"));
 });
 
@@ -1809,8 +2115,8 @@ byId("install").addEventListener("submit", (event) => {
       result = await submit();
     }
     byId("install").reset();
-    await showPluginChange("插件包已保存 · " + result.id + " " + result.version +
-      "。关闭并重新打开桌面后生效，启用状态见插件列表。", result);
+    await showPluginChange(result.id, "插件包已保存 · " + result.id + " " + result.version +
+      "。彻底退出并重新打开桌面后生效，启用状态见插件列表。", result.operation_id);
   });
 });
 
@@ -1858,4 +2164,5 @@ runWithErrorFeedback(async () => {
       feedback("更新验证失败，等待程序恢复。" + error.message, true, error.operationId);
     }
   }
+  if (!document.body.inert) await tray.start();
 });

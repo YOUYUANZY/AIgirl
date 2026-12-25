@@ -18,22 +18,37 @@
 #market-warning, #update-blockers { color: var(--ui-warning); }
 #market-frame { width: 100%; flex: 1; min-height: 130px; border: 0; }
 #market-confirm { width: min(468px, 94vw); padding: 22px 24px; overflow-wrap: anywhere; }
+#market-confirm[open] { display: flex; flex-direction: column; }
+#market-confirm > :not(ul) { flex-shrink: 0; }
 #market-confirm p, .release-info p { font-size: 14px; color: var(--ui-muted); margin-top: 6px; }
-#market-selection { margin: 14px 0; overflow: auto; max-height: 34dvh; padding-left: 22px; }
+#market-selection {
+  margin: 14px 0 6px; overflow: auto; min-height: 64px; max-height: 34dvh; padding: 10px 14px;
+  list-style: none; background: var(--ui-input); border-radius: 10px; scrollbar-gutter: stable;
+}
 #market-selection li, .release-info p { white-space: pre-line; }
-#market-selection li + li { margin-top: 10px; }
+#market-selection li + li { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--ui-edge); }
+#market-selection li { font-size: 13px; color: var(--ui-muted); }
+#market-selection li::first-line { font-size: 14px; font-weight: 600; color: var(--ui-text); }
+@media (max-height: 510px) {
+  #market-confirm { padding: 12px 16px; }
+  #market-confirm h2 { font-size: 17px; }
+  #market-confirm p { font-size: 13px; }
+}
 #market-confirm form { justify-content: flex-end; margin-top: 16px; }
 .download-progress { margin-top: 14px; flex-wrap: wrap; }
 .download-progress progress { flex: 1; min-width: 60px; height: 8px; accent-color: var(--ui-fill); }
-.release-info { margin-block: 22px 12px; padding: 20px 24px; }
+.release-info { margin-block: 22px 12px; padding: 20px; }
 .release-info h2 { font-size: 20px; margin: 0; }
+.release-info .plugin-updates { margin-top: 16px; border-top: 1px solid var(--ui-edge); padding-top: 14px; }
 .release-info .settings-actions:not(:has(button:not([hidden]))) { display: none; }
 #app-version { font-weight: 400; color: var(--ui-accent); }
 #update-offer { border-top: 1px solid var(--ui-edge); padding-top: 16px; margin-top: 16px; }
 #update-blockers { padding-left: 20px; }
 #update-blockers:empty { display: none; }
+@media (max-width: 740px) {
+  .release-info { padding: 14px 15px; }
+}
 @media (max-width: 600px) {
   #market { padding: 10px 12px; }
   .switch-group button { padding-inline: 9px; }
-  .release-info { padding: 14px 16px; }
 }

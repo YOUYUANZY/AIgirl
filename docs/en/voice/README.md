@@ -2,20 +2,16 @@
 
 [简体中文](../../voice/README.md)
 
-Choose **Voice (语音)** under **Plugins → Discover (插件 → 发现)**, or select a trusted Voice ZIP under **Plugins → Installed (插件 → 已安装)**. Restart AIgirl to activate the plugin.
+Install **语音** (Voice) under **插件 → 发现** (Plugins → Discover) or select a trusted Voice ZIP under **插件 → 已安装** (Plugins → Installed). Quit and reopen AIgirl. If it stays in the tray, right-click the icon and choose **彻底退出** (Quit).
 
-**Support for the voice models and cloud services added in AIgirl 1.0.1 is experimental.** You can keep using SenseVoiceSmall for transcription and CosyVoice 3 for synthesis. When trying a new model, check the transcript of a short recording or preview a voice before applying it to your companion.
+Open **插件 → 语音** (Plugins → Voice). Two shortcuts at the top show your current selections. You can use a local model for one feature and a cloud service for the other. Missing local resources never trigger a switch to the cloud.
 
-Under **Plugins → Voice (插件 → 语音)**, you can set up transcription and synthesis independently, even using a local model for one and a cloud service for the other.
-
-- **To dictate a message**, choose a [local model](#transcription-models) under **Transcription (录音转写)** or [configure a cloud service](#configure-a-cloud-service) and select it next to the microphone in chat. Review the transcript in your draft before sending it.
-- **To hear your companion speak**, choose a [model](#synthesis-models) and voice under **Speech synthesis (语音合成)**. You can preview a preset voice right away. Cloning runs locally and requires a recording of one person that you have permission to use.
+- **Dictate a message.** Click **我说话转文字** to jump to **录音转写** (Transcription). Choose a [local model](#transcription-models) or [configure a cloud service](#configure-a-cloud-service). Select the service next to the microphone in chat. Try one short recording and check the draft before sending.
+- **Hear a reply.** Click the shortcut with your companion's name followed by **发语音**. Under **声音与试听** (Voices and previews), choose a [synthesis model](#synthesis-models) and a voice. Preview a short sentence before applying it. Voice cloning runs locally and requires a recording of one person that you have permission to use.
 
 The Voice ZIP includes audio decoding, reference recording conversion and the sherpa-onnx 1.13.8 runtime. **Supply your own local models.** Local transcription and synthesis with VITS, Piper, Kokoro, Kitten and ZipVoice run on the CPU. CosyVoice 2/3 and Qwen3-TTS require [separate environments](#install-speech-synthesis-dependencies).
 
-Expand **Local models (本机模型)** to see the folders and missing files. Add the files at the paths shown, then click **Check again (重新检查)**. Opening the page, checking again and inspecting tool availability only read local files and settings. These checks never download models or contact cloud services. The plugin loads a model the first time you transcribe or synthesize speech with it.
-
-The voice library, voice creation form and local model list follow **Settings → Appearance (设置 → 外观)**.
+Under **本机模型** (Local models), expand the recording or speech section to see the folders and missing files. Add the files at the paths shown, then click **重新检查** (Check again). This checks local files and settings. AIgirl loads the model the first time you use it.
 
 ## Where to put model files
 
@@ -95,7 +91,7 @@ Local transcription and sherpa-onnx synthesis use the bundled runtime. The follo
 
 ### Qwen3-TTS
 
-Open PowerShell in `%LOCALAPPDATA%\AIgirl\storage\desktop\plugins\voice\<active installation slot>` and check that [requirements-qwen-tts.txt](../../voice/requirements-qwen-tts.txt) is present. This example creates a separate Python 3.12 environment and installs matching builds of PyTorch and torchaudio before `qwen-tts==0.1.1`. Adjust the torch command for your GPU if needed. For a custom data root, change `$resources`.
+Open PowerShell in the folder where you extracted the Voice ZIP and check that [requirements-qwen-tts.txt](../../voice/requirements-qwen-tts.txt) is present. This example creates a separate Python 3.12 environment and installs matching builds of PyTorch and torchaudio before `qwen-tts==0.1.1`. Adjust the torch command for your GPU if needed. For a custom data root, change `$resources`.
 
 ```powershell
 $resources = Join-Path $env:LOCALAPPDATA 'AIgirl/storage/desktop/plugin_files/voice/data/resources'
@@ -118,7 +114,7 @@ You need Windows x64, [Python 3.12 x64](https://www.python.org/downloads/windows
 
 The example uses PyTorch 2.3.1 for CUDA 12.1. Check your graphics driver and available disk space first. Allow about 4.1 GiB for this PyTorch build, plus space for the model and remaining dependencies.
 
-Open PowerShell in your installed voice plugin folder, `%LOCALAPPDATA%\AIgirl\storage\desktop\plugins\voice\<active installation slot>`. Make sure [requirements-cosyvoice3.txt](../../voice/requirements-cosyvoice3.txt) and [constraints-cosyvoice3.txt](../../voice/constraints-cosyvoice3.txt) are both in your current directory.
+Open PowerShell in the folder where you extracted the Voice ZIP, or use the matching version of the plugin source. Make sure [requirements-cosyvoice3.txt](../../voice/requirements-cosyvoice3.txt) and [constraints-cosyvoice3.txt](../../voice/constraints-cosyvoice3.txt) are both in your current directory.
 
 ### Get the engine source
 
@@ -178,7 +174,7 @@ The plugin sends at most one request per cloud transcription or synthesis and ne
 ## Dictate a message
 
 1. Under **Transcription → Transcription model (录音转写 → 转写模型)**, choose a local model and adjust its settings. Click **Save local transcription (保存本机转写)**. These settings apply to all companions in this instance and to transcribing local reference recordings. For a cloud service, **Save cloud settings (保存云端参数)** saves just that provider's parameters. Upload permission and the service selection in chat stay separate.
-2. In chat, choose the provider next to the microphone. Click **Record (录音)**, allow microphone access, speak and click **Stop recording (停止录音)**. The default limit is about 60 seconds per recording. Canceling, switching companions or leaving chat discards an unsubmitted recording.
+2. In chat, choose the provider next to the microphone. Click **Record (录音)**, allow microphone access, speak and click **Stop recording (停止录音)**. The default limit is about 60 seconds per recording. Canceling, switching companions, leaving chat or hiding AIgirl in the tray discards any recording you haven't submitted. A transcription already in progress can still finish.
 3. For cloud transcription, check the service and destination in the dialog. Approval sends this recording as a 16 kHz mono WAV with the transcription settings, including any prompt you entered. The transcript is appended to the current companion's draft. Edit it and send it when ready.
 
 | Upload choice | Scope |
@@ -189,24 +185,28 @@ The plugin sends at most one request per cloud transcription or synthesis and ne
 
 To revoke ongoing permission, select that service next to the microphone and click **Ask every time (改为每次询问)**. This affects future recordings. Requests already sent cannot be recalled.
 
-AIgirl records zero model charges for local transcription and synthesis. By default, Whisper, Qwen3-ASR and FunASR Nano divide longer recordings evenly into segments of up to 25 seconds and transcribe each segment separately. Each segment with text appears on its own line. A 60-second recording takes three calls. Other local models make one call per recording. Cloud transcription accepts recordings up to 60 seconds long.
+By default, Whisper, Qwen3-ASR and FunASR Nano divide longer recordings evenly into segments of up to 25 seconds and transcribe each segment separately. Each segment with text appears on its own line. For example, a 60-second recording is split into three parts. Other local models transcribe a recording in one piece. Cloud transcription accepts recordings up to 60 seconds long.
 
 ## Create and preview a voice
 
 1. For local cloning, expand **Clone voice (＋ 克隆音色)**. Choose a clear recording of one speaker that you have permission to use. Supported formats are WAV, MP3, M4A, FLAC, OGG and WebM. The default limits are 3–30 seconds and 8 MiB.
 2. Play the recording to check it. Enter a name and a transcript that matches the audio, then click **Create voice (创建音色)**. Leaving the transcript blank uses local recognition only. If you have no recognition model, enter it yourself. Use **Expand (展开)** for a larger transcript or preview text editor.
-3. Under **Speech synthesis → Synthesis model (语音合成 → 合成模型)** choose a model. Select a **Reference voice (参考音色)**, choose a preset or describe a voice as appropriate. Adjust the controls, type a sentence and click **Generate preview (生成试听)** to run synthesis once. Each cloud preview asks for permission to send the preview text and voice settings and may incur charges. You can create and preview voices before selecting a companion.
+3. Choose a model under **声音与试听 → 合成模型** (Voices and previews → Synthesis model). Select a **Reference voice (参考音色)**, choose a preset or describe a voice as appropriate. Adjust the controls, type a sentence and click **Generate preview (生成试听)** to run synthesis once. Each cloud preview asks for permission to send the preview text and voice settings and may incur charges. You can create and preview voices before selecting a companion.
 
 **Play last preview (播放上次试听)** replays the latest successful preview from this session without running synthesis again. The previous preview expires when you generate a new one.
 
 ## Use a voice in chat
 
-Click **Apply to current companion (应用给当前伴侣)** to save the model, voice and settings. Applying a voice makes no model call. For a cloud voice, click **Confirm (确认应用)** separately. After approval, each time this companion prepares speech, the provider receives the text to read and the voice settings without asking again. Even an unsent message can incur synthesis charges. To stop future use, apply a local voice or click **Disable companion voice (关闭伴侣语音)**.
+Check the name on **应用给…** (Apply to…) before clicking it to save the model, voice and settings. If the button says **仅保存音色** (Save voice only), the automatic model selection is missing files. You can save the voice now and add those files later. For a cloud voice, click **Confirm (确认应用)** separately. After approval, each time this companion prepares speech, the provider receives the text to read and the voice settings without asking again. Even an unsent message can incur synthesis charges. To stop future use, apply a local voice or click **Disable companion voice (关闭伴侣语音)**.
 
 Your companion decides when to send audio. The chat model uses **Prepare voice (准备语音)** to synthesize the audio, then **Send media (发送媒体)** to send it. Each preparation runs synthesis once. Sending a voice message takes at least two chat model calls, billed separately. If **Prepare voice** is unavailable, check the synthesis model, voice settings and **Send media** in [Tool Manager (工具管理)](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/tool_manager.md).
 
-Click a voice bubble to play or pause. **Show transcript (转文字)** displays the text saved with the message. Even without synthesis resources, you can manage voices and play existing previews and previous voice messages. Playback and reading transcripts make no model calls.
+**Proactive conversations (experimental)** require permission for both **准备语音** (Prepare voice) and **发送媒体** (Send media) to send audio. For cloud synthesis, check the destination in the permission preview. If you switch to a service outside the approved list, grant permission again before your companion can use it for check-ins.
+
+Click a voice bubble to play or pause. **转文字** (Show transcript) displays the text saved with the message. You can play old messages even if your synthesis model is missing.
 
 ## Storage and removal
 
-AIgirl converts new voice recordings to 24 kHz mono PCM WAV and stores them with the name and transcript in `<data root>/plugin_files/voice/data/voices/`. Companions in one instance share a library and can each use a different voice. Reference recordings stay on your computer. Disabling or uninstalling the plugin leaves published audio playable and retains models and voices in the instance. Reinstall a plugin with the same ID to use them again. See [Backup and uninstall](../install.md#backup-and-uninstall).
+Voice creates `plugin_files/voice/settings.sqlite3` in the data folder the first time you save transcription settings or a companion's voice selection. Plugin API v2 doesn't automatically import these choices from the old host database. Check them after upgrading.
+
+AIgirl converts new reference recordings to 24 kHz mono PCM WAV and stores them with the name and transcript in `<data root>/plugin_files/voice/data/voices/`. Companions in one instance share a library and can each use a different voice. Reference recordings stay on your computer. Disabling or uninstalling the plugin leaves published audio playable and retains models and voices in the instance. Reinstall a plugin with the same ID to use them again. See [Backup and uninstall](../install.md#backup-and-uninstall).

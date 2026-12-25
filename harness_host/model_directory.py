@@ -7,11 +7,16 @@ import os
 from httpx import RequestError, TimeoutException
 from openai import DefaultHttpxClient
 
+from . import anthropic_api, gemini_api
 from .errors import HostError
 from .models import is_openrouter, read_model_key
-from .providers import NATIVE_ADAPTERS, auth_headers
+from .providers import auth_headers
 from .sdk import VisionInput
 from .reasoning import catalog_reasoning, reasoning_protocol
+
+
+# Responses 和 Chat Completions 共用标准 /models 目录。
+DIRECTORY_ADAPTERS = {"anthropic": anthropic_api, "gemini": gemini_api}
 
 
 def directory_url(base_url):
@@ -49,7 +54,7 @@ def directory_vision(item, base_url, router):
 
 
 def directory_entries(body, *, router, protocol, base_url=None):
-    adapter = NATIVE_ADAPTERS.get(protocol)
+    adapter = DIRECTORY_ADAPTERS.get(protocol)
     key = adapter.DIRECTORY_KEY if adapter else "data"
     data = body.get(key) if isinstance(body, dict) else None
     if not isinstance(data, list):
@@ -128,5 +133,5 @@ def read_directory(project, connection, url, *, fake, instance_key=False):
     except (ValueError, RecursionError, DecimalException) as error:
         raise HostError("connection_catalog_invalid", "服务商没有返回有效的模型目录", 502) from error
     entries = directory_entries(body, router=router, protocol=protocol, base_url=connection.base_url)
-    adapter = NATIVE_ADAPTERS.get(protocol)
+    adapter = DIRECTORY_ADAPTERS.get(protocol)
     return entries, adapter.directory_has_more(body) if adapter else False

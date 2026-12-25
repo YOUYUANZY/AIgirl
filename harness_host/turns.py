@@ -1,12 +1,15 @@
 """宿主发送和预览共用的选择、材料组装及回合快照。"""
 
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field, replace
 import json
 from types import MappingProxyType
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, StructuredTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import BaseModel, ConfigDict
 from uuid import uuid4
 
 from .context_window import QuoteTarget, RequestWindow, MESSAGE_OVERHEAD, estimate, message_cost
@@ -20,13 +23,28 @@ from .sdk import Context, TurnInput
 from .image_inputs import projected_parts
 from .visual_inputs import TurnImages
 from .store import encode, now
-from .prompt_files import DELIVERY
+from .prompt_files import DELIVERY, event_prompt
+from .prompt_tags import block, material_input, model_text, preview_row
 from .turn_policy import assemble_policy, reply_delivery
-from .turn_facts import FactRead, FactSnapshot, available_sources
+from .turn_facts import FactRead, FactSnapshot, available_sources, trigger_fact
 from .errors import HostError
 
 
 MAIN_STEP_RESERVE = 1
+
+
+class StaySilent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def _stay_silent():
+    raise RuntimeError("安静结束须由事件回合处理")
+
+
+STAY_SILENT = StructuredTool(
+    name="stay_silent", args_schema=StaySilent, func=_stay_silent,
+    description="本轮还没有发送消息时，单独调用以保持安静并结束本轮。无需参数。",
+)
 
 
 def uses_public_history(model, generation):
@@ -48,7 +66,7 @@ class Turn:
     role_id: str
     model_id: str
     mode: str
-    input: str
+    input: str | None
     tools: tuple
     _meter: Metering = field(repr=False)
     _step_source: str = field(repr=False)
@@ -56,6 +74,7 @@ class Turn:
     _generation: dict | None = field(default=None, repr=False)
     now: str = ""
     input_created_at: str | None = None
+    trigger: str = "normal"
 
     @property
     def vision(self):
@@ -134,30 +153,49 @@ def materials_from(value, owner, name, has_history_id, *, source=None):
     return materials
 
 
-def prepare_turn(host, session, operation, text, role_id, role, model_id, model, meter, run_model, *,
+@contextmanager
+def turn_execution(run_model) -> Iterator[Callable[[Context], None]]:
+    """每次授权都登记回收，准备阶段尚未返回 PreparedTurn 时也能释放。"""
+    with ExitStack() as cleanup:
+        def bind_runner(context: Context) -> None:
+            cleanup.callback(context._set_model_runner, None)
+            context._set_model_runner(run_model)
+
+        yield bind_runner
+
+
+def prepare_turn(host, session, operation, text, role_id, role, model_id, model, meter, bind_runner, *,
                  preview=False, policy=None, generation=None, active=None, tool_snapshot=None,
                  prompt_view=None, history_upper=None, history_projection=None,
-                 input_message=None, delivery="synchronous", input_quote=None, raw_input=None) -> PreparedTurn:
+                 input_message=None, delivery="synchronous", input_quote=None, raw_input=None,
+                 trigger="normal", allowed_tools=None, allowed_external=None) -> PreparedTurn:
     """为 host 的 session/operation 组装 text、role 和 model；preview 仅调用只读材料提供方。"""
     # 发送和预览用相同选择条件。预览从登记读取描述，执行才构造工具。
     active = dict(host.plugins.active) if active is None else active
+    event = trigger == "event"
+    if event and (delivery != "interactive" or any(value is not None for value in (text, input_message, input_quote, raw_input))):
+        raise HostError("event_input_invalid", "事件回合只能在没有新输入和引用的即时聊天中启动", 422)
     if tool_snapshot is None:
         revision, layers = host.tool_config.read(session)
-        rows = host.tool_config.resolve(revision, layers, session, role_id, delivery, model, operation=operation, history_upper=history_upper)
+        rows = host.tool_config.resolve(revision, layers, session, role_id, delivery, model, operation=operation,
+                                        history_upper=history_upper, trigger=trigger, allowed_tools=allowed_tools,
+                                        allowed_external=allowed_external)
     else:
         revision, rows = tool_snapshot
     selected = [row for row in rows.values() if row["available"]]
     descriptors = [{"tool_id": row["name"], "owner": row["owner"], "description": row["description"]} for row in selected]
+    if event:
+        descriptors.append({"tool_id": STAY_SILENT.name, "owner": "host", "description": STAY_SILENT.description})
     snapshot_time = now()
-    input_time = (input_message["created_at"] if input_message is not None else
+    input_time = (None if event else input_message["created_at"] if input_message is not None else
                   snapshot_time if preview else host.store.operation_started_at(operation))
     turn = Turn(session, operation, role_id, model_id, "chat", text,
                 tuple(MappingProxyType(item) for item in descriptors), meter, host.step_source, model, generation,
-                now=snapshot_time, input_created_at=input_time)
+                now=snapshot_time, input_created_at=input_time, trigger=trigger)
     if history_upper is None:
         history_upper = host.store.history_upper(session)
     contexts = {name: Context(host, plugin, operation, session, None, "chat", turn=turn, readonly=preview,
-                              history_upper=history_upper)
+                              history_upper=history_upper, trigger=trigger)
                 for name, plugin in active.items()}
     limits = turn.limits["model"]
     full_facts = any("turn_facts" in plugin.manifest.requires and
@@ -180,15 +218,25 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
     readers = [ctx for owner, ctx in contexts.items() if "turn_facts" in active[owner].manifest.requires]
     if policy and "turn_facts" in policy.context._plugin.manifest.requires:
         readers.append(policy.context)
+    if readers or event:
+        last_user = next((row for row in reversed(history) if row["role"] == "user"), None)
+        if last_user is None and bounded and history:
+            # 连续多次无人回话时，最近的用户消息可能在已加载后缀之外。
+            with host.store.transaction() as db:
+                last_user = db.execute("SELECT created_at FROM messages WHERE session=? AND ordinal<? "
+                                       "AND role='user' ORDER BY ordinal DESC LIMIT 1",
+                                       (session, history[0]["ordinal"])).fetchone()
+        cause = trigger_fact(turn, last_user["created_at"] if last_user else None,
+                             history[-1]["created_at"] if history else None)
     if readers:
         def provider_context(plugin):
             reader = Context(host, plugin, operation, session, None, "turn_fact", turn=turn,
-                             readonly=True, history_upper=history[-1]["ordinal"] + 1 if history else 0)
+                             readonly=True, history_upper=history_upper, trigger=trigger)
             reader._facts = facts
             return reader
         def make_facts():
-            snapshot = FactSnapshot(turn, history, available_sources(active, session, role_id, delivery),
-                                    provider_context, policy.settings.facts if policy else (), input_message)
+            snapshot = FactSnapshot(turn, history, available_sources(active, session, role_id, delivery, trigger=trigger),
+                                    provider_context, policy.settings.facts if policy else (), cause, input_message)
             if raw_input is not None:
                 snapshot.native["host.current_input"]["raw"] = raw_input
             for reader in readers:
@@ -200,6 +248,8 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
     images = TurnImages(host, session, model.vision)
     tools = []
     schemas = [row["wire"] for row in selected]
+    if event:
+        schemas.append(convert_to_openai_tool(STAY_SILENT))
     if not preview:
         def definition_error(definition, error):
             host.failure(operation, definition.owner, "tool_definition_mismatch", error, fields={"tool": definition.name})
@@ -209,13 +259,15 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
         if (len(tools) != len(selected) and "send_media" in rows and rows["send_media"]["sources"]["enabled"] == "provider"
                 and not directory.has_media_source(tool.name for tool in tools)):
             tools = [tool for tool in tools if tool.name != "send_media"]
+        if event:
+            tools.append(STAY_SILENT.model_copy())
         by_name = {tool.name: tool for tool in tools}
         if "read_chat_image" in by_name:
             by_name["read_chat_image"].func = images.read
         for item in descriptors:
             if item["tool_id"] in by_name:
                 item["description"] = by_name[item["tool_id"]].description
-        if len(tools) != len(selected):
+        if len(tools) != len(descriptors):
             descriptors = [item for item in descriptors if item["tool_id"] in by_name]
             turn = replace(turn, tools=tuple(MappingProxyType(item) for item in descriptors))
             for context in contexts.values():
@@ -226,7 +278,7 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
         host.event(operation, "host", "turn_tools_resolved",
                    {"tool_count": len(tools), "revision": revision, "definitions": schemas})
         for context in contexts.values():
-            context._set_model_runner(run_model)
+            bind_runner(context)
 
     if readers and policy:
         for dep in policy.settings.facts:
@@ -253,6 +305,11 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
             "model": {"id": model_id, "available": model.available}, "tools": descriptors, "limits": turn.limits}
     state = None
     project = None
+    if event:
+        current = TurnInput("event", "event", "system", event_prompt(cause), "宿主事件", source="host.trigger")
+        plan["trigger"] = cause
+    else:
+        current = TurnInput("input", "input", "user", text, "本轮输入")
     origins = {row["id"]: ("history:" + row["id"],) for row in history}
     if policy is not None:
         policy.context._turn = turn
@@ -260,36 +317,44 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
         if preview and policy.inspect:
             plan["sample"] = facts.read(policy.inspect, sample_limits=host.fact_sample_limits)
         messages, preview_rows, selection, state, origins, project = assemble_policy(
-            policy, history, materials, text, preview=preview,
+            policy, history, materials, current, preview=preview,
             quoted_input=bool(input_quote or (input_message and input_message.get("reply_to"))))
+        if state is not None:
+            policy.context._capability("plugin_storage")
         plan.update(policy=policy.view(), **selection)
         if preview:
             plan["messages"] = preview_rows
     else:
         history_messages = [(HumanMessage if entry["role"] == "user" else AIMessage)(
             id=entry["id"], content="\n".join(part["content"] for part in entry["parts"])) for entry in history]
-        current = HumanMessage(id=uuid4().hex, content=text)
-        origins[current.id] = ("input",)
-        messages = assemble_messages(current,
-                                     before_history=[SystemMessage(id=uuid4().hex, content=item["text"]) for item in before],
-                                     history=history_messages,
-                                     before_input=[SystemMessage(id=uuid4().hex, content=item["text"]) for item in after])
+        current_message = (SystemMessage if event else HumanMessage)(
+            id=uuid4().hex, content=model_text(current, current.text))
+        origins[current_message.id] = (current.ref,)
+        material_rows = {}
+
+        def material_messages(items):
+            result = []
+            for item in items:
+                source = material_input(item)
+                message = SystemMessage(id=uuid4().hex, content=model_text(source, item["text"]))
+                result.append(message)
+                if preview:
+                    material_rows[message.id] = preview_row(source, message)
+            return result
+
+        messages = assemble_messages(current_message, before_history=material_messages(before),
+                                     history=history_messages, before_input=material_messages(after))
         if preview:
-            history_iter = iter(history)
-            before_input = iter([*before, *after])
             rows = []
             for message in messages[:-1]:
                 if message.type == "system":
-                    item = next(before_input)
-                    rows.append(TurnInput("", "role" if item.get("role_material") else "material", "system",
-                                          message.text if item.get("readable", True) else None,
-                                          item.get("title", item["id"]), source=item.get("source"),
-                                          copyable=item.get("copyable", False)))
+                    rows.append(material_rows[message.id])
                 else:
-                    entry = next(history_iter)
-                    rows.append(TurnInput(f"history:{entry['id']}", "history", entry["role"], message.text, "历史"))
-            plan["messages"] = [dict(asdict(item), _message_id=msg.id) for item, msg in zip(
-                [*rows, TurnInput("input", "input", "user", text, "本轮输入")], messages, strict=True)]
+                    role_name = "user" if message.type == "human" else "assistant"
+                    entry = TurnInput(f"history:{message.id}", "history", role_name, message.text, "历史")
+                    rows.append(preview_row(entry, message))
+            rows.append(preview_row(current, current_message))
+            plan["messages"] = rows
     if history_projection:
         for message in messages:
             for part in history_projection.get(message.id, ()):
@@ -308,13 +373,15 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
                     rows.append({**row, "_message_id": call.id, "text": encode(call.tool_calls[0]), "title": "历史发送"})
                     rows.append(dict(asdict(TurnInput("", "tool_result", "tool", receipt.text, "工具回执")), _message_id=receipt.id))
             plan["messages"] = rows
+    window = RequestWindow.create(turn.limits["model"], policy.settings.context_window_tokens if policy else None,
+                                  schemas, history, origins, project, input_time, trigger=trigger)
     reply_instruction = None
     if delivery == "interactive":
         names = {s["function"]["name"] for s in schemas}
         mode = reply_delivery(policy, can_send_text="send_text" in names)
         plan["reply_delivery"] = mode
         if mode == "tools":
-            reply_instruction = SystemMessage(content=DELIVERY["required"])
+            reply_instruction = SystemMessage(content=block("delivery", DELIVERY["event_required" if event else "required"]))
         if prompt_view is not None:
             instruction = host.chat_prompt.for_tools(names, view=prompt_view, reply_delivery=mode)
             messages.insert(0, SystemMessage(id=uuid4().hex, content=instruction))
@@ -322,8 +389,14 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
                 plan["messages"].insert(0, dict(asdict(TurnInput("host:interactive_reply", "text", "system",
                                                             instruction, "宿主即时聊天指令")), _message_id=messages[0].id))
                 plan["delivery"] = "interactive"
-    window = RequestWindow.create(turn.limits["model"], policy.settings.context_window_tokens if policy else None,
-                                  schemas, history, origins, project, input_time)
+            elif event:
+                # 首条消息送达后不再提供静默工具。两种指令都从本轮同一份设置快照生成。
+                remaining = [s for s in schemas if s["function"]["name"] != STAY_SILENT.name]
+                followup = host.chat_prompt.for_tools(names - {STAY_SILENT.name}, view=prompt_view, reply_delivery=mode)
+                window.event_followup = (messages[0].model_copy(update={"content": followup}),
+                                         estimate(encode(remaining)) if remaining else 0)
+    if event and isinstance(model.factory, CompatibleChatFactory) and model.factory.protocol in ("anthropic", "gemini"):
+        window.event_protocol = model.factory.protocol
     window.public_history = bool(schemas) and uses_public_history(model, generation)
     window.offer_quotes = delivery == "interactive" and any(
         fn["function"]["name"] == "send_text" and "reply_to" in fn["function"]["parameters"]["properties"]
@@ -339,7 +412,7 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
                 replayed = window.delivery_ids == {last["id"]} and last["id"] in (history_projection or {})
                 summary = host.interactive.store.delivery_summary(session, last["operation"], history_upper, replayed=replayed)
                 if summary:
-                    window.delivery_note = SystemMessage(content=summary)
+                    window.delivery_note = SystemMessage(content=block("delivery_record", summary))
     by_ref = {"history:" + row["id"]: row for row in history}
     current_id = input_message["id"] if input_message else None
     if input_message and input_message.get("reply_to"):
@@ -438,6 +511,8 @@ def collect_turn_materials(host, turn, system, history, active, contexts, *, pre
         material.update(role_material=True, title="角色指令")
     for owner, plugin in active.items():
         for key, spec in plugin.registry.contexts.items():
+            if turn.trigger == "event" and ("context", key) not in plugin.registry.event_extensions:
+                continue
             if not spec.selection.matches(turn.session_id, turn.role_id, turn.mode):
                 continue
             if material_use is not None:

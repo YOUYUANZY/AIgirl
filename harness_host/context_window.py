@@ -8,6 +8,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from .errors import HostError
 from .models import public_history
+from .prompt_tags import block
 from .store import encode
 from .tokenization import local_tokenizer
 
@@ -22,7 +23,7 @@ MESSAGE_OVERHEAD = 4
 
 def message_cost(message):
     # 原生续步块已含正文、思考与工具参数，只估算线上实际回传的一份。
-    for key in ("anthropic_blocks", "gemini_parts"):
+    for key in ("anthropic_blocks", "gemini_parts", "responses_items"):
         if blocks := message.additional_kwargs.get(key):
             return MESSAGE_OVERHEAD + estimate(encode(blocks))
     fields = [message.content, message.name, getattr(message, "tool_calls", None),
@@ -63,6 +64,8 @@ class RequestWindow:
     history_ranges: list[dict] = field(default_factory=list)
     current_input: str | None = None
     offered_ids: set[str] = field(default_factory=set)
+    event_protocol: str | None = None
+    event_followup: tuple[SystemMessage, int] | None = None
 
     match_groups: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
@@ -108,19 +111,21 @@ class RequestWindow:
         raise HostError("quote_target_unavailable", "本步没有匹配的可引用消息", 422)
 
     @classmethod
-    def create(cls, limits, override, schemas, history, origins, project, current_time):
+    def create(cls, limits, override, schemas, history, origins, project, current_time, *, trigger="normal"):
         known = [v for v in (limits["context_window_tokens"], override) if v is not None]
         turns, sources = {}, {}
-        group, previous = 0, None
+        group, previous, previous_event = 0, None, None
         for row in history:
             ref = "history:" + row["id"]
-            if row["role"] == "user":
+            event = row["operation"] if row.get("event_turn") else None
+            if row["role"] == "user" or (event and event != previous_event):
                 group += 1
+            previous_event = event
             turns[ref] = group
             if project:
                 sources[ref] = {"role": row["role"], "created_at": row["created_at"], "previous_at": previous}
             previous = row["created_at"]
-        if project:
+        if project and trigger == "normal":
             sources["input"] = {"role": "user", "created_at": current_time, "previous_at": previous}
         return cls(min(known) if known else None, limits["max_output_tokens"],
                    estimate(encode(schemas)) if schemas else 0, origins, turns, project, sources)
@@ -152,16 +157,21 @@ class RequestWindow:
                     raise ValueError("标注正文无效")
                 if note["text"].strip():
                     index = boundaries[note["target"]][side]
-                    result[index, side].append((SystemMessage(content=note["text"]), note["entry_id"]))
+                    text = block("annotation", note["text"], title=note["entry_id"])
+                    result[index, side].append((SystemMessage(content=text), note["entry_id"]))
             return result
         except HostError:
             raise
         except Exception as error:
             raise HostError("turn_projection_invalid", "编排返回的标注位置、来源或正文无效", 422) from error
 
-    def fit(self, messages, system=None, *, suffix=()):
+    def fit(self, messages, system=None, *, suffix=(), after_contact=False):
         groups, costs = {}, defaultdict(int)
-        total = 3 + self.tool_tokens + (message_cost(system) if system is not None else 0)
+        tool_tokens = self.tool_tokens
+        if after_contact and self.event_followup:
+            instruction, tool_tokens = self.event_followup
+            messages = [instruction if m.id == instruction.id else m for m in messages]
+        total = 3 + tool_tokens + (message_cost(system) if system is not None else 0)
         total += sum(message_cost(message) for message in suffix)
         for index, msg in enumerate(messages):
             refs = self.origins.get(msg.id, ())
@@ -234,7 +244,11 @@ class RequestWindow:
                                    for side,items in (("before",before),("after",after))}
             refs.update(ref for ref in self.origins.get(msg.id, ()) if ref in self.turns)
         report = {"window_tokens": self.limit, "reserved_output_tokens": self.output,
-                  "estimated_input_tokens": total + extra, "estimated_tool_tokens": self.tool_tokens,
+                  "estimated_input_tokens": total + extra, "estimated_tool_tokens": tool_tokens,
                   "over_by": max(0, total + extra - budget) if budget is not None else None}
         output.extend(suffix)
+        # Claude 和 Gemini 把系统消息抽出对话数组，仅剩系统说明时不能派发。Responses 会保留原位。
+        if self.event_protocol and not any(isinstance(msg, HumanMessage) and msg.content for msg in output):
+            raise HostError("event_history_required",
+                            f"{self.event_protocol} 当前窗口缺少可用对话，无法发起事件回合。请保留历史或更换模型。", 409)
         return output, refs, notices, report

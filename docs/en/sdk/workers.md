@@ -2,11 +2,11 @@
 
 [简体中文](../../../harness_host/sdk-docs/workers.md)
 
-[Plugin API v1](README.md) / Python workers · [Manifest](README.md#manifest-and-entry-points) · [Commands](python.md#commands-and-buttons)
+[Plugin API v2](README.md) / Python workers · [Manifest](README.md#manifest-and-entry-points) · [Commands](python.md#commands-and-buttons)
 
 If your backend needs a library with native DLLs, or two plugins need different versions of the same library, give the plugin its own worker process. Users install one ZIP. The host starts each component on demand. Your `plugin.py` continues to use the host SDK while each worker imports its own private libraries.
 
-This example runs `6 * 7` locally with MiniRacer. The JavaScript engine starts on the first call to `mini_calc.compute`. A successful call returns `42` without calling a model.
+This example runs `6 * 7` locally with MiniRacer. The JavaScript engine starts on the first call to `mini_calc.compute`. A successful call returns `42`.
 
 ## Directory layout and manifest
 
@@ -27,7 +27,7 @@ In `plugin.json`, specify a `backend`, declare the `python_worker` capability, a
   "id": "mini_calc",
   "title": "Offline calculator",
   "version": "1.0.0",
-  "host_api": 1,
+  "host_api": 2,
   "requires": ["command", "python_worker"],
   "backend": "plugin.py",
   "python_workers": {

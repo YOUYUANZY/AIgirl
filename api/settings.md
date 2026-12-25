@@ -4,7 +4,7 @@
 
 [HTTP 接口](接口文档.md) / [背景](#主题和背景) · [头像](#头像) · [侧栏](#侧栏) · [提示词](#系统提示词) · [回复节奏](#回复节奏) · [默认模型](models.md#设置默认模型)
 
-这些设置由宿主按实例保存。读写不调用模型。每个 PUT 独立提交，已完成的操作可用相同编号重取回执。请求超时后请先查[操作状态](operations.md#查询与停止)并重读设置。
+这些设置由宿主按实例保存。每个 PUT 独立提交，已完成的操作可用相同编号重取回执。请求超时后请先查[操作状态](operations.md#查询与停止)并重读设置。
 
 带 `revision` 的设置需要先 GET，编辑后把原值随 PUT 交回。修订冲突时重新载入并合并修改。不同设置的修订类型可能不同，保留读取到的类型和值。
 
@@ -97,7 +97,7 @@
 
 ## 系统提示词
 
-**`GET /native/settings/chat-prompt`** 返回即时聊天系统指令 `text`、内容修订 `revision` 和来源 `source`。`builtin` 使用内置内容，`instance` 使用本实例的覆盖内容。
+**`GET /native/settings/chat-prompt`** 返回即时聊天系统卡全文 `text`、内容修订 `revision` 和来源 `source`。`builtin` 使用内置内容，`instance` 使用本实例的覆盖内容。响应只包含可编辑的系统卡与其元数据。[模型输入标签](turns.md#模型输入标签)由宿主在组装时添加，无需在保存时传入。自动发送模式下同时具备 `send_text` 和 `send_media` 时，`instance` 使用自定义卡，不追加默认发送说明。
 
 **`PUT /native/settings/chat-prompt`** 提交 `revision` 与 `text`。文本须含非空白内容，显式传 `null` 恢复内置指令。200 响应含 `operation_id`、`revision`、`model_calls: 0`。修订冲突为 409 `prompt_conflict`。新预览和新回复读取更新后的指令。
 

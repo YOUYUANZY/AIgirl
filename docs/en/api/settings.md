@@ -4,7 +4,7 @@
 
 [HTTP API](README.md) / [Backgrounds](#themes-and-backgrounds) · [Avatars](#avatars) · [Sidebar](#sidebar) · [Prompt](#system-prompt) · [Pacing](#reply-pacing) · [Default model](models.md#set-the-default-model)
 
-The host stores settings per instance. Reads and writes make no model calls. Each PUT commits separately. Reuse a completed operation's ID to retrieve its receipt. After a timeout, [check the operation status](operations.md#status-and-cancellation) and read the settings again.
+The host stores settings per instance. Each PUT commits separately. Reuse a completed operation's ID to retrieve its receipt. After a timeout, [check the operation status](operations.md#status-and-cancellation) and read the settings again.
 
 For settings with a `revision`, start with a GET. Return the original revision with your edits in the PUT. If revisions conflict, reload the settings and merge your changes. Preserve the type and value of each revision because revision types vary across settings.
 

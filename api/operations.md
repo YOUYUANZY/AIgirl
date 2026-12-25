@@ -45,6 +45,8 @@ Invoke-RestMethod "$op/state"
 
 **`GET /native/operations/{operation}`** 读取单条记录。默认返回完整事件、按调用编号关联的 `usage` 明细及合计。普通金额为微美元整数，未知为 `null`，精确的服务商总额用字符串表示。操作缺失返回 404。
 
+新记录中，失败事件的 `details.causes` 如含模型客户端的 `APIStatusError` 或其子类，该项的 `provider_http_status` 为服务商返回的 HTTP 状态码，`code` 为 `null`。不复制第三方错误码或正文。宿主错误码仍从外层原因或操作结果读取，旧记录不回填。
+
 `view=summary` 可减少返回内容。
 
 | 位置 | 字段 |

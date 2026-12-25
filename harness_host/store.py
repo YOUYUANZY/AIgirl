@@ -21,6 +21,11 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS companions (
     id TEXT PRIMARY KEY, name TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS event_controls (
+    key TEXT PRIMARY KEY, session TEXT REFERENCES companions(id) ON DELETE CASCADE,
+    owner TEXT, kind TEXT NOT NULL, value TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS event_controls_scope ON event_controls(kind,session,owner);
 CREATE TABLE IF NOT EXISTS avatars (
     owner TEXT PRIMARY KEY NOT NULL,
     session TEXT REFERENCES companions(id) ON DELETE CASCADE,
@@ -118,9 +123,6 @@ CREATE TABLE IF NOT EXISTS plugin_sources (
     origin TEXT NOT NULL CHECK(origin IN ('local','official')),
     sha256 TEXT NOT NULL, tree_digest TEXT NOT NULL, min_app TEXT, max_app TEXT
 );
-CREATE TABLE IF NOT EXISTS plugin_data (
-    owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(owner, key)
-);
 """
 
 
@@ -140,6 +142,7 @@ _DISPLAY_FIELDS = f"""messages.*, (messages.role='assistant' AND NOT EXISTS (
 )) AS needs_display_receipt"""
 
 
+EVENT_FIELD = """EXISTS (SELECT 1 FROM operations WHERE id=messages.operation AND path='event_reply') AS event_turn"""
 QUOTE_FIELD = """(SELECT json_object('id',target.id,'role',target.role,'operation',target.operation,
                                      'parts',json(target.parts))
                   FROM message_quotes q JOIN messages target ON target.id=q.target_id
@@ -157,6 +160,8 @@ def attach_quote(db, session, message, target):
 
 def decode_message(row, *, quote_context=False):
     message = {**dict(row), "parts": json.loads(row["parts"])}
+    if message.pop("event_turn", False):
+        message["event_turn"] = True
     raw = message.pop("quote_json", None)
     if raw:
         target = json.loads(raw)
@@ -322,7 +327,7 @@ class Store:
     def history(self, session, message=None, *, upper=None, display=False, quote_context=False, suffix_cost=None, budget=None):
         with self.transaction() as db:
             where, values = predicate([("session=?", session), ("id=?", message), ("ordinal<?", upper)])
-            fields = _DISPLAY_FIELDS if display else "*"
+            fields = (_DISPLAY_FIELDS if display else "messages.*") + "," + EVENT_FIELD
             if suffix_cost is not None:
                 rows = db.execute(f"SELECT {fields},{QUOTE_FIELD} FROM messages{where} ORDER BY ordinal DESC", values)
                 suffix, cost = [], 0
@@ -398,7 +403,7 @@ class Store:
             where, values = predicate([("session=?", session), ("ordinal<?", upper),
                                        ("ordinal>?" if after else "ordinal<?", anchor)])
             direction = "ASC" if after else "DESC"
-            fields = _DISPLAY_FIELDS if display else "*"
+            fields = (_DISPLAY_FIELDS if display else "messages.*") + "," + EVENT_FIELD
             rows = db.execute(f"SELECT {fields},{QUOTE_FIELD} FROM messages{where} ORDER BY ordinal {direction} LIMIT ?",
                               (*values, limit + 1)).fetchall()
             cursor = page_cursor(rows, limit, "id")
@@ -482,7 +487,7 @@ class Store:
 
     def finish(self, operation, status, duration_ms, result):
         with self.transaction() as db:
-            db.execute("UPDATE operations SET status=?,duration_ms=?,result=? WHERE id=?",
+            db.execute("UPDATE operations SET status=?,duration_ms=?,result=? WHERE id=? AND status='pending'",
                        (status, duration_ms, encode(result), operation))
 
     def event(self, operation, owner, name, details, *, metadata: LogMetadata | None = None):
@@ -814,6 +819,8 @@ class Store:
         with self.transaction() as db:
             db.execute("INSERT OR REPLACE INTO plugins(id,desired,previous,enabled,failure) VALUES(?,?,?,?,?)",
                        (identifier, desired, previous, enabled, failure))
+            if not enabled or not desired:
+                db.execute("DELETE FROM event_controls WHERE kind='grant' AND owner=?", (identifier,))
 
     def plugin_sources(self):
         with self.transaction() as db:
@@ -828,23 +835,3 @@ class Store:
     def forget_package(self, slot):
         with self.transaction() as db:
             db.execute("DELETE FROM plugin_sources WHERE slot=?", (slot,))
-
-    def private_get(self, owner, key):
-        with self.transaction() as db:
-            row = db.execute("SELECT value FROM plugin_data WHERE owner=? AND key=?", (owner, key)).fetchone()
-            return json.loads(row["value"]) if row else None
-
-    def private_set(self, owner, key, value):
-        with self.transaction() as db:
-            db.execute("INSERT OR REPLACE INTO plugin_data(owner,key,value) VALUES(?,?,?)",
-                       (owner, key, encode(value)))
-
-    def private_compare_set(self, owner, key, expected, value):
-        with self.transaction(write=True) as db:
-            row = db.execute("SELECT value FROM plugin_data WHERE owner=? AND key=?", (owner, key)).fetchone()
-            current = json.loads(row["value"]) if row else None
-            if encode(current) != encode(expected):
-                return False
-            db.execute("INSERT OR REPLACE INTO plugin_data(owner,key,value) VALUES(?,?,?)",
-                       (owner, key, encode(value)))
-            return True

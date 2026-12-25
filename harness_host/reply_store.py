@@ -4,6 +4,7 @@ import json
 from uuid import uuid4
 
 from .errors import HostError
+from .event_turns import advance, check_run, event_result, interrupt, run_for
 from .image_inputs import attach_media, user_parts
 from .store import QUOTE_FIELD, append_tool_media, attach_quote, decode_message, encode, insert_message, now
 
@@ -100,13 +101,21 @@ def reply_result(db, row):
                              (row["session"], row["start_id"], row["resume_through"]))
         users = [*(message["id"] for message in resumed), *users]
     assistants = [message["id"] for message in linked(db, row["id"], "assistant")]
+    event = event_result(db, row["id"])
+    if event:
+        run = run_for(db, row["id"])
+        return {**event, "assistant_ids": assistants, "published_count": len(assistants),
+                "assistant_id": assistants[-1] if assistants else None,
+                "first_message_id": run.get("first_message_id"), "first_ordinal": run.get("first_ordinal")}
     return {"operation_id": row["id"], "user_id": row["start_id"], "user_ids": users,
             "assistant_id": assistants[-1] if assistants else None, "assistant_ids": assistants,
             "published_count": len(assistants)}
 
 
-def finish(db, row, status, code=None, *, successor=None, duration=None):
+def finish(db, row, status, code=None, *, successor=None, duration=None, silent=False):
     result = reply_result(db, row)
+    if result.get("trigger") == "event":
+        result.update(finished_at=now(), silent=silent, reason=code or ("silent" if silent else status))
     if code:
         result["code"] = code
     if successor:
@@ -124,6 +133,10 @@ class ReplyStore:
             db.executescript(SCHEMA)
         with store.transaction(write=True) as db:
             db.execute("DELETE FROM synchronous_replies")
+            db.execute("""UPDATE operations SET status='failed',
+                          result=json_object('decision','interrupted','request_id',NULL,
+                                             'reply_operation_id',NULL,'code','host_interrupted')
+                          WHERE source='session_job' AND path LIKE 'turn-job/%' AND status='pending'""")
             db.execute("""UPDATE text_sequences SET status=CASE WHEN r.cancel_requested
                           THEN 'operation_cancelled' ELSE 'host_interrupted' END
                           FROM interactive_replies r WHERE r.id=text_sequences.reply AND text_sequences.status='running'""")
@@ -148,7 +161,7 @@ class ReplyStore:
                           WHERE operation IN (SELECT id FROM interactive_replies) AND status='requested'""",
                        (encode({"code": "tool_not_dispatched"}),))
 
-    def claim_synchronous(self, session, operation, path, reply_to, image_ref, text):
+    def claim_synchronous(self, session, operation, path, reply_to, image_ref, text, *, preflight=False):
         with self.store.transaction(write=True) as db:
             has_session(db, session)
             prior = db.execute("""SELECT result FROM operations WHERE id=? AND session=? AND path=?
@@ -160,7 +173,16 @@ class ReplyStore:
                         or not original or original["original"] != text):
                     raise HostError("operation_conflict", "操作编号已用于其他消息内容", 409)
                 return result
-            if active(latest_reply(db, session)) or db.execute(
+            row = latest_reply(db, session)
+            if db.execute("SELECT 1 FROM operations WHERE id=?", (operation,)).fetchone():
+                raise HostError("operation_exists", "操作编号已有记录", 409)
+            if active(row) and event_result(db, row["id"]):
+                if not preflight:
+                    return row["id"]
+                interrupt(db, session=session)
+            elif active(row):
+                raise busy()
+            if db.execute(
                     "SELECT 1 FROM synchronous_replies WHERE session=?", (session,)).fetchone():
                 raise busy()
             db.execute("INSERT INTO synchronous_replies VALUES(?,?)", (session, operation))
@@ -198,14 +220,14 @@ class ReplyStore:
                                     (previous, session)).fetchone()
                 if target is None:
                     raise HostError("reply_missing", "回复不存在或不属于此会话", 404)
-                if row["id"] != previous or row["phase"] not in ("failed", "cancelled"):
+                if row["id"] != previous or row["phase"] not in ("failed", "cancelled") or event_result(db, previous):
                     raise HostError("reply_not_resumable", "只能继续最近一次已经停止或失败的回复", 409)
                 role = row["role"]
             if db.execute("SELECT 1 FROM synchronous_replies WHERE session=?", (session,)).fetchone():
                 if previous is not None:
                     raise HostError("reply_not_resumable", "此会话正在执行回复", 409)
                 raise busy()
-            attach = active(row)
+            attach = active(row) and not event_result(db, row["id"])
             if attach:
                 if role is not None and role != row["role"]:
                     raise HostError("active_role_conflict", "此轮正在使用其他角色", 409)
@@ -228,6 +250,8 @@ class ReplyStore:
                 if image:
                     db.execute("INSERT INTO media VALUES(?,?,?,?)", (media, identifier, image.payload["mime"], image.payload["bytes"]))
                 attach_quote(db, session, identifier, reply_to)
+                if not attach and active(row):
+                    interrupt(db, session=session)
                 reply = row["id"] if attach else new_reply(db, session, role, identifier)
                 db.execute("INSERT INTO message_replies(message,reply) VALUES(?,?)", (identifier, reply))
                 payload = {"role": role}
@@ -252,9 +276,12 @@ class ReplyStore:
             seen = db.execute("SELECT id FROM messages WHERE session=? AND ordinal=?",
                               (session, row["seen"])).fetchone() if row and row["seen"] is not None else None
             phase = "idle"
-            if row and row["phase"] != "completed":
+            event = row and event_result(db, row["id"])
+            if event:
+                seen = None
+            if row and row["phase"] != "completed" and (not event or row["phase"] in ("queued", "running")):
                 phase = "running" if row["phase"] in ("queued", "running") else "needs_action"
-            return {"phase": phase, "queued": bool(row and row["phase"] == "queued"), "reply_operation_id": row["id"] if row else None,
+            return {**({"trigger": "event"} if event else {}), "phase": phase, "queued": bool(row and row["phase"] == "queued"), "reply_operation_id": row["id"] if row else None,
                     "synchronous_operation_id": synchronous[0] if synchronous else None,
                     "role_id": row["role"] if row else None, "last_message_id": last["id"] if last else None,
                     "last_seen_input_id": seen["id"] if seen else None,
@@ -380,14 +407,24 @@ class ReplyStore:
         row = db.execute("SELECT * FROM interactive_replies WHERE id=?", (identifier,)).fetchone()
         if not active(row):
             raise HostError("operation_cancelled", "回复已停止或时间线已删除", 409)
+        run = run_for(db, identifier)
+        if run:
+            check_run(db, run)
         return row
+
+    def silence(self, identifier, duration):
+        with self.store.transaction(write=True) as db:
+            row = self._owner(db, identifier)
+            if row["answered"] is not None or not event_result(db, identifier):
+                raise HostError("invalid_tool_arguments", "仅在事件回合首条发送前可以保持安静", 409)
+            finish(db, row, "completed", duration=duration, silent=True)
 
     def _latest_input(self, db, session):
         return db.execute("SELECT max(ordinal) FROM messages WHERE session=? AND role='user'", (session,)).fetchone()[0]
 
     def _publication_owner(self, db, identifier, seen):
         row = self._owner(db, identifier)
-        if self._latest_input(db, row["session"]) != seen:
+        if not event_result(db, identifier) and self._latest_input(db, row["session"]) != seen:
             raise HostError("input_advanced", "对方已发来新消息，这一步未执行", 409)
         return row
 
@@ -477,7 +514,10 @@ class ReplyStore:
                 attach_media(stored, part)
             message, ordinal = insert_message(db, row["session"], identifier, "assistant", original, [stored])
             attach_quote(db, row["session"], message, reply_to)
-            db.execute("INSERT INTO message_replies VALUES(?,?,?)", (message, identifier, seen))
+            run = run_for(db, identifier)
+            if run:
+                advance(db, run, identifier, message, ordinal, source is not None)
+            db.execute("INSERT INTO message_replies VALUES(?,?,?)", (message, identifier, None if run else seen))
             db.execute("UPDATE interactive_replies SET answered=? WHERE id=?", (seen, identifier))
             receipt = {"message_id": message, "content": part.content}
             if reply_to:
@@ -502,7 +542,7 @@ class ReplyStore:
     def missing_delivery(self, identifier, seen, duration, *, has_text, corrected):
         with self.store.transaction(write=True) as db:
             row = self._owner(db, identifier)
-            if self._latest_input(db, row["session"]) != seen:
+            if not event_result(db, identifier) and self._latest_input(db, row["session"]) != seen:
                 return "superseded"
             if not has_text and row["answered"] == seen:
                 finish(db, row, "completed", duration=duration)
@@ -517,7 +557,7 @@ class ReplyStore:
             if row and row["phase"] == "completed":
                 return False
             row = self._owner(db, identifier)
-            if not plain or self._latest_input(db, row["session"]) != row["seen"]:
+            if not plain or (not event_result(db, identifier) and self._latest_input(db, row["session"]) != row["seen"]):
                 return True
             if row["answered"] == row["seen"]:
                 finish(db, row, "completed", duration=duration)
@@ -531,7 +571,7 @@ class ReplyStore:
             row = db.execute("SELECT * FROM interactive_replies WHERE id=?", (identifier,)).fetchone()
             if row is None or row["phase"] not in ("queued", "running"):
                 return None
-            if row["cancel_requested"]:
+            if row["cancel_requested"] or code == "operation_cancelled":
                 return finish(db, row, "cancelled", "operation_cancelled", duration=duration)
             pending = linked(db, identifier, "user", after=row["seen"]) if code in ("step_limit", "reply_delivery_missing") and row["seen"] else []
             if not pending:

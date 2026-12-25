@@ -15,7 +15,7 @@
 | `PATCH /native/sessions/{session}` | `{"name":"夏夏"}` | 200，含 `id`、`name`、`operation_id`。 |
 | `DELETE /native/sessions/{session}` | 无请求体 | 200，含 `session_id`、`operation_id`、`model_calls: 0`。可用原编号重取结果。 |
 
-这些操作不调用模型。会话不存在时返回 404。
+会话不存在时返回 404。
 
 **永久删除**会一并移除该伴侣的头像、专属背景、整条时间线、宿主持有的历史媒体和回复关联。提交删除时，在途回复同时失去发布资格。全局背景、用户及其他伴侣的头像与背景、费用记录、诊断和插件私有数据保留。
 
@@ -73,6 +73,8 @@
 
 **`GET /native/sessions/{session}/reply-state`**
 
+回复状态带有 `trigger: "event"` 时，`last_seen_input_id` 为 null。有效的新输入会终止该回合剩余动作并启动普通回复。已提交的助手消息保留，读取时标记 `event_turn: true`。主动回合失败或停止后回到 idle，不提供继续回复。详见[事件回合授权](plugins.md#事件回合授权)。
+
 | `phase` | 客户端处理 |
 | --- | --- |
 | `idle` | 检查 `synchronous_operation_id` 判断有无同步占用，空闲时可降低刷新频率。 |
@@ -100,6 +102,12 @@
 | `reply_action_missing` | 最新输入仍无公开回应。 |
 | `reply_output_limit` | 开启思考后达到输出上限，缺少正文。 |
 | `reply_delivery_missing` | 已接收输入，未按要求通过工具发送。 |
+| `model_service_unavailable` | 模型服务返回 HTTP 503。稍后可手动继续，或先切换可用模型。 |
+| `model_rate_limit` | 模型服务返回 HTTP 429。检查请求频率、Token 用量和项目额度。 |
+| `model_authentication` | 模型服务返回 HTTP 401 或 403。检查凭据与访问权限。 |
+| `model_rejected` | 其他模型请求拒绝。旧记录可能缺少具体 HTTP 状态。 |
+
+上述错误在同步聊天时返回 502 和对应的 `code`。附图请求沿用 `visual_provider_http_<状态码>`。模型服务暂不可用时宿主不会自动重试或切换模型。已保存的输入无需重新提交，确认继续会按当前选择发起新请求，可能消耗额度或产生费用。
 
 回复[操作结果](operations.md#查询与停止)包含 `user_id`、`user_ids`、`assistant_id`、`assistant_ids` 和 `published_count`。失败时查看 `code`，步骤耗尽后若有 `successor_reply_operation_id`，可跟踪后续回复。工具记录中的 `sent`、`total` 和 `delivery_status` 分别说明已提交数、拟发数和终止原因。
 
@@ -140,4 +148,4 @@
 
 列表和单条消息以 `reply_to` 返回一层目标，含 `id`、`role`、`parts`，部件含 `kind`、`content`。`display` 按目标自己的上下文转换文字。无引用时省略该字段。引用关系随会话保存和删除。
 
-预览保留普通对话正文和一层引文。投影为系统消息或工具回放时，引文可单列为用户资料。Claude、Gemini 及思考未关闭的 DeepSeek、Kimi 在工具模式下按公开历史格式显示早先气泡。模型主动引用时，目标有歧义会得到工具回执，成功定位后才发布并保存关系。读取与预览都不调用模型。
+预览保留普通对话正文和一层引文。投影为系统消息或工具回放时，引文可单列为用户资料。Claude、Gemini 及思考未关闭的 DeepSeek、Kimi 在工具模式下按公开历史格式显示早先气泡。模型主动引用时，目标有歧义会得到工具回执，成功定位后才发布并保存关系。

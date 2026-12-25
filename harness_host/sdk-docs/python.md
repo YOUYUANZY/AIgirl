@@ -2,7 +2,7 @@
 
 [English](../../docs/en/sdk/python.md)
 
-[插件 API v1](../插件接口.md) / Python · [聊天与模型](chat.md) · [页面消息](pages.md) · [工作进程](workers.md)
+[插件 API v2](../插件接口.md) / Python · [聊天与模型](chat.md) · [页面消息](pages.md) · [工作进程](workers.md)
 
 [注册与执行](#注册与执行) · [命令](#命令与按钮) · [存储](#插件数据) · [历史](#历史查询) · [事件](#事件订阅) · [后台任务](#后台任务) · [模型](#模型与用途) · [子回合](#工具子回合) · [操作](#操作与用量查询) · [日志](#结构化日志)
 
@@ -10,13 +10,17 @@
 
 入口函数的参数是 [`Registrar`](../sdk.py)。在 `activate(registry)` 内注册回调，宿主在执行时将一份 `Context` 交给回调。下面用 `ctx` 表示该参数。不要跨操作保存它，下一次调用可能属于另一位伴侣。
 
+命令、消息动作、转写和普通后台任务的正式执行各自绑定本次操作的模型和计量。回调返回或抛出异常后，旧上下文不能再通过 `run_model` 或 `report_usage` 追加调用或用量。需要以后接着做的工作请保存进度，在下一次回调中使用新的上下文。
+
+聊天准备失败或执行结束也会收回这两项权限。耗时操作在可停止的位置调用 `ctx.check_cancelled()`，收到停止请求时抛出 409 `operation_cancelled`，可传入简短提示文字。没有操作编号时直接返回。如果需要自行决定如何收尾，可读取布尔值 `ctx.cancel_requested`。
+
 具名扩展在本插件的同类登记中必须唯一，重名抛出 `ValueError`。注册方法返回可重复调用的撤销函数。`registry.python_worker(name)` 是查找已有组件的接口，返回[工作进程句柄](workers.md)。管理资源时可用 `registry.on_dispose(handler)`，宿主在释放时无参调用 `handler()`。
 
 | 回调 | 允许的工作 |
 | --- | --- |
 | `activate`、工具工厂 | 登记扩展或构造工具。把需要模型和计费的工作放进实际处理函数。 |
 | 页面数据、预览材料、可用性检查、编排、任务检查、展示和朗读转换 | 只读。写入私有数据或事件会被拒绝。 |
-| 正式材料、已派发的工具、命令、消息动作、语音转写、后台任务 | 可在操作预算内运行模型、报告用量、写入数据。 |
+| 正式材料、已派发的工具、普通命令、消息动作、语音转写、普通后台任务 | 可在操作预算内运行模型、报告用量、写入数据。 |
 | 存储前转换、发布与终态监听 | 可记录事件、维护本地状态。无法在这些回调里发起新的模型请求或结算用量。 |
 
 `ctx.mode` 表示当前阶段。`ctx.operation_id`、`ctx.session_id`、`ctx.message_id` 只在相应目标存在时有值。`ctx.turn` 在聊天或预览时提供[只读回合快照](chat.md#回合快照)，其他操作可能为 `None`。耗时操作可检查 `ctx.cancel_requested`，在下一个安全位置停止。
@@ -24,7 +28,7 @@
 ## 命令与按钮
 
 ```text
-registry.command(name, scope, handler, *, input_schema=None)
+registry.command(name, scope, handler, *, input_schema=None, control=False)
 registry.placement(placement, name, label, command, *, arguments=None)
 registry.action(name, title, invoke)
 ```
@@ -74,13 +78,15 @@ def send_photo(ctx, arguments):
 
 ## 插件数据
 
-`private_data` 适合小型 JSON。键只按插件 ID 隔离。要让每位伴侣有独立设置，在键中加上 `ctx.session_id`。`page:<session_id>` 是[页面上下文](pages.md#页面数据)会读取的键。
+在清单的 `requires` 里声明 `plugin_storage`，否则访问 `ctx.storage` 会得到 403 `capability_missing`。每个实例按插件 ID 分配一个目录。小型 JSON 在首次写入时创建的 `plugin_files/<ID>/settings.sqlite3` 中保存。把设置键写成非空字符串。需要按伴侣隔离时，在键中加上 `ctx.session_id`。[页面上下文](pages.md#页面数据)读取 `page:<session_id>`，未声明存储能力时返回空值。
 
 | 方法 | 行为 |
 | --- | --- |
-| `ctx.get(key)` | 取回值。键不存在时返回 `None`。 |
-| `ctx.set(key, value)` | 保存 JSON，覆盖旧值。 |
-| `ctx.compare_set(key, expected, value)` | 原子比较后写入，返回布尔值。首次创建时 `expected` 可为 `None`。 |
+| `ctx.storage.get(key)` | 取回值。键不存在时返回 `None`。 |
+| `ctx.storage.get_many(keys)` | 传一组键，在同一数据库快照中读取并返回字典。缺失键对应 `None`，空字符串、零和 `False` 原样返回。 |
+| `ctx.storage.set(key, value)` | 保存 JSON，覆盖旧值。 |
+| `ctx.storage.compare_set(key, expected, value)` | 原子比较后写入，返回布尔值。首次创建时 `expected` 可为 `None`。 |
+| `ctx.storage.readonly` | 当前上下文是否只读。只读时调用写方法会抛出 `PermissionError`。 |
 
 例如两个窗口同时修改同一份笔记，可把打开时的旧值连同修订号一起带回命令处理器。
 
@@ -93,12 +99,16 @@ def save_note(ctx, arguments):
     original = arguments["original"]
     revision = original["revision"] if original else 0
     updated = {"revision": revision + 1, "text": arguments["text"]}
-    if not ctx.compare_set(key, original, updated):
+    if not ctx.storage.compare_set(key, original, updated):
         raise PluginError("note_conflict", "笔记已更新，请重新打开", 409)
     return updated
 ```
 
-需要 SQLite 或素材目录时，在清单声明 `plugin_paths`。`ctx.paths.data_dir` 存放持久文件，`ctx.paths.cache_dir` 存放可重建缓存。首次在可写上下文取路径时宿主创建目录，只读回调取得的路径可能还不存在。插件自行维护数据格式、版本迁移和清理规则。
+`ctx.storage.data_dir` 存放业务数据库、文稿和素材，`ctx.storage.cache_dir` 存放可重建缓存。可写上下文只创建本次访问的目录。只读回调取得的路径可能还不存在。插件自行维护业务格式、版本迁移和清理规则。
+
+- 在同一个实例中，私有值和目录跟随插件 ID。插件更新可以替换整个安装目录，业务数据请放在上述位置。更换同 ID 的兼容代码无需改写数据，卸载后重装也可读回。更换 ID 会得到独立空间。
+- 例如[技能](https://github.com/YOUYUANZY/AIgirl-plugins/tree/main/plugins/skills)和[预设](https://github.com/YOUYUANZY/AIgirl-plugins/tree/main/plugins/presets)可以各用一个 `library` 键。需要多个记录一致更新时，可把小记录放在同一个值里做条件写，或由插件在自己的数据库里开事务。`compare_set` 只覆盖一个键，不能同时提交文件、私有库和聊天消息。
+- 页面查询和预览中不创建或迁移私有库。宿主会拒绝只读上下文的键值写入，文件由受信任的插件自行按只读方式打开。路径分配不提供操作系统级隔离。
 
 ## 历史查询
 
@@ -137,6 +147,27 @@ def save_note(ctx, arguments):
 进度、授权和重试间隔由插件维护。前台聊天优先，已发出的后台请求可以返回，后续模型步骤等前台空闲。退出应用或删除伴侣时会请求停止相关任务。写入前检查 `ctx.cancel_requested` 和数据版本。已发请求的费用以实际用量为准。
 
 同时声明 `cancellation` 时，会话命令可用 `ctx.cancel_job("maintain", operation_id)` 请求停止本插件、本伴侣正在执行的任务。目标不符或已结束返回 409 `job_inactive`。以目标操作的终态为准。
+
+### 提议事件回合
+
+同时声明 `session_job` 和 `event_turn`。插件在自己的库中管理计划。宿主只接受到期回调返回的 `TurnRequest` 对象。下例中 `due` 和 `run` 为插件提供的函数。
+
+```python
+from harness_host.sdk import TurnOffer, TurnRequest
+
+registry.session_job("remind", due, run, turn=TurnOffer("一次约定", "user_action"))
+
+# run(ctx) 已读取私有计划并保存本次 ctx.operation_id、请求编号和参数。
+return TurnRequest(request_id, valid_from, valid_until, expected_last_message_id,
+                   ctx.turn_grants()["remind"]["revision"], basis_id=basis_id)
+```
+
+- 持续许可用 `standing`，不传依据。每次需用户依据用 `user_action`。任务名、运行来源、伴侣和角色共同限定授权。检查阶段仍为只读 `job_check`。正式 `turn_job` 可读写本插件数据、检查停止和查询回执，也可只返回普通 JSON。没有模型、计量、直接发布权限。普通任务返回同形 JSON 不会启动聊天。
+- 开始与截止均传带时区的 datetime，含开始、不含截止。请求和消息编号用 UUID.hex。末条为 None 要求空历史。相同插件、任务、伴侣和请求号只认领一次。同参取原回执，异参报 `request_conflict`。换号前先查清旧请求结果。
+- `ctx.turn_grants()` 按本插件任务短名给出已授权项的 enabled、paused、reason、grant_id、revision、role、limits、tools。未授权项缺省。暂停或恢复时 revision 改变。关闭、停用、换来源或重新授权使旧许可失效。工具筛选和预览时 `ctx.turn_jobs` 为本插件候选任务元组，其他插件为空。正式回合的发起方可读 `ctx.turn_request` 的 job 和 request_id。
+- `registry.command(..., "session", handler, control=True)` 使用 `control` 上下文，绕开模型执行位，允许私有写入和撤销，不能调用模型、报告用量或发布。用私有条件写处理并发。已获宿主确认的控制命令或能通过 `dispatch_input()` 核对本步真实输入的工具可用 `ctx.issue_basis(job, intent_id, valid_until)`。工具还须声明 `dispatch_input`。同一意图编号、来源及时限重复取回原编号，依据只能受理一次。拒绝或忙碌不会消费依据。改约签发新依据。
+- 正式提议、控制命令或本插件工具可用 `ctx.revoke_turn(job, request_id=None, basis_id=None)` 指定至少一项。先撤销后到期也能拦住。提议操作的 result 给出 decision 和 reply_operation_id。请用 `ctx.operation` 分别读取[任务和回复回执](../../api/plugins.md#事件回合授权)，按消息顺序结算。普通发布订阅仍可用，事件回合不触发需要 user_id 的 `reply_published`。
+- 工具、材料、事实、编排及入库转换按登记逐项设置 `event=True`。外发工具在只读可用性回调中调用 `ctx.declare_external(target)`，在实际外发前调用 `ctx.authorize_external(target, call_id)`。宿主检查具体工具、接收方、调用编号和当前资格。真实用量仍按原接口上报。事件的模型子调用限于同一授权模型。
 
 ## 模型与用途
 

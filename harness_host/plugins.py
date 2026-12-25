@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
 from importlib.util import module_from_spec, spec_from_file_location
+from lzma import LZMAError
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from re import fullmatch
 from shutil import copyfileobj, rmtree
@@ -10,11 +11,12 @@ import sys
 from threading import RLock
 from urllib.parse import quote
 from uuid import uuid4
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 import json
 
 from .distribution import Distribution, canonical, safe_entries, tree_digest
 from .errors import HostError
+from .plugin_storage import plugin_directory_name
 from .sdk import CAPABILITIES, HOST_API_VERSION, Registrar, _PLACEMENT_SCOPES, identifier, resource_path
 from .plugin_workers import PythonWorker, WorkerSpec, parse_worker, validate_workers
 
@@ -40,6 +42,8 @@ class Manifest:
     backend: str | None
     frontend: str | None
     workers: tuple[WorkerSpec, ...]
+    help: dict[str, str] | None
+    material_help: dict[str, dict[str, str]]
 
 
 @dataclass(frozen=True)
@@ -68,6 +72,14 @@ def _unique_fields(pairs):
     return fields
 
 
+def _parse_help(value) -> dict[str, str]:
+    if (not isinstance(value, dict) or "description" not in value
+            or value.keys() - {"description", "usage", "example"}
+            or any(not isinstance(text, str) or not text.strip() for text in value.values())):
+        raise ValueError("插件说明须含 description，可选 usage、example，均为非空文本")
+    return {key: text.strip() for key, text in value.items()}
+
+
 def parse_manifest(content):
     raw = json.loads(content, object_pairs_hook=_unique_fields)
     if not isinstance(raw, dict):
@@ -93,7 +105,12 @@ def parse_manifest(content):
         if not (backend and "python_worker" in requires and isinstance(workers, dict) and workers):
             raise ValueError("Python 组件需要 backend、python_worker 能力和非空 python_workers 声明")
     specs = tuple(parse_worker(identifier(key), spec) for key, spec in workers.items())
-    return Manifest(name, title, version, api, tuple(requires), backend, frontend, specs)
+    guide = _parse_help(raw["help"]) if "help" in raw else None
+    materials = raw.get("material_help", {})
+    if not isinstance(materials, dict):
+        raise ValueError("material_help 须以材料登记名为键")
+    material_help = {identifier(key): _parse_help(value) for key, value in materials.items()}
+    return Manifest(name, title, version, api, tuple(requires), backend, frontend, specs, guide, material_help)
 
 
 class ActivationError(ValueError):
@@ -119,6 +136,8 @@ def _validate_registration_capabilities(manifest: Manifest, registry: Registrar)
     material_sources = any(spec.source for spec in registry.contexts.values())
 
     requirements = (
+        (registry.turn_offers or registry.event_extensions or any(c.control for c in registry.commands.values()),
+         "event_turn", "事件回合须声明 event_turn"),
         (registry.session_jobs, "session_job", "后台任务须声明 session_job"),
         (registry.image_libraries, "image_library", "登记图片素材库需要 image_library 和前端页面"),
         (registry.quote_actions, "message_quote", "引用动作须声明 message_quote 能力"),
@@ -219,12 +238,9 @@ class Plugins:
                     self._remove(name, previous)
 
     def _installed_path(self, name, slot):
-        identifier(name)
         if not fullmatch(r"[a-f0-9]{32}", slot):
             raise ValueError("无效的插件安装槽位")
-        # Windows 设备名曾可用作 ZIP 插件 ID，沿用 ID 并转义目录名。
-        directory = "_" + name if PureWindowsPath(name).is_reserved() else name
-        path = self.root / directory / slot
+        path = self.root / plugin_directory_name(name) / slot
         if path.resolve() != path:
             raise ValueError("插件安装路径含重定向")
         return path
@@ -444,9 +460,11 @@ class Plugins:
                 if validate:
                     validate()
                 self.store.register_packages(states, sources)
-            except BaseException:
+            except BaseException as error:
                 for name, slot in staged:
                     self._remove(name, slot)
+                if isinstance(error, LZMAError):
+                    raise BadZipFile("插件包内的 LZMA 数据损坏") from error
                 raise
             for name, slot in obsolete:
                 self._remove(name, slot)
@@ -523,11 +541,13 @@ class Plugins:
                     manifest = read_manifest(self._candidate_root(name, desired))
                 except (OSError, ValueError):
                     pass
+            described = manifest if desired else running.manifest
             result.append({
                 "origin": origin(name, desired), "running_origin": origin(name, running.slot if running else None),
                 **({k: sources[desired][k] for k in ("min_app", "max_app")}
                    if desired in sources and sources[desired]["origin"] == "official" else {}),
                 "id": name, "title": manifest.title if manifest and manifest.id == name else name,
+                **({"help": described.help} if described and described.id == name and described.help else {}),
                 "version": manifest.version if manifest else None, "installed": source == "zip" and desired is not None,
                 "source": source, "running_source": ("project" if running.slot == PROJECT_SLOT else "zip") if running else None,
                 "enabled": bool(row["enabled"]), "running_version": running.manifest.version if running else None,

@@ -14,6 +14,7 @@ from pydantic import (AfterValidator, BaseModel, ConfigDict, Field, SecretStr, S
                       TypeAdapter, ValidationError, field_validator)
 
 from . import prompt_files
+from .prompt_tags import block
 from .errors import HostError
 from .logs import runtime_log
 from .sdk import identifier, transcription_target
@@ -149,14 +150,18 @@ class ChatPrompt:
 
     def for_tools(self, names, *, view=None, reply_delivery="auto"):
         view = self.view() if view is None else view
+        sections = [block("system_card", view["text"])]
+        if names:
+            sections.append(block("tools", ", ".join(sorted(names))))
         text, media = "send_text" in names, "send_media" in names
-        intro = view["text"] if view["source"] == "instance" else view["text"].partition("\n\n")[0]
-        if reply_delivery == "tools":
-            return intro
-        if text and media:
-            return view["text"]
-        mode = "text" if text else "media" if media else "plain"
-        return intro + "\n\n" + prompt_files.DELIVERY[mode].strip()
+        # 强制发送由回合末尾的指令约束。双工具自动模式沿用实例自定的完整发送说明。
+        if reply_delivery != "tools" and not (text and media and view["source"] == "instance"):
+            mode = "text" if text else "media" if media else "plain"
+            delivery = prompt_files.DELIVERY[mode]
+            if text and media:
+                delivery += "\n" + prompt_files.DELIVERY["share"]
+            sections.append(block("delivery", delivery))
+        return "\n\n".join(sections)
 
     def save(self, update):
         if update.revision != self.view()["revision"]:

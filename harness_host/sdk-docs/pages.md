@@ -4,7 +4,7 @@
 
 内置市场使用专用 iframe。宿主只接受该窗口提交的目录选择，确认、下载和登记均由宿主执行。普通插件继续使用下文的页面接口，不能通过市场消息指定下载地址或替换本体。
 
-[插件 API v1](../插件接口.md) / 页面 · [Python 接口](python.md) · [聊天与模型](chat.md) · [HTTP 接口](../../api/接口文档.md)
+[插件 API v2](../插件接口.md) / 页面 · [Python 接口](python.md) · [聊天与模型](chat.md) · [HTTP 接口](../../api/接口文档.md)
 
 [页面示例](#显示当前伴侣) · [消息协议](#消息协议) · [页面数据](#页面数据) · [命令与草稿](#命令与草稿) · [图片](#图片选择器) · [工具和模型](#工具和模型设置) · [操作与日志](#操作记录与日志) · [导出](#导出-json) · [主题](#主题和长文本编辑)
 
@@ -19,7 +19,7 @@
   "id": "companion_info",
   "title": "当前伴侣",
   "version": "1.0.0",
-  "host_api": 1,
+  "host_api": 2,
   "requires": ["page"],
   "frontend": "ui/index.html"
 }
@@ -98,7 +98,7 @@ async function roll(sessionId) {
 
 | 适用场景 | 写入 | 读取 |
 | --- | --- | --- |
-| 每位伴侣的持久设置 | 后端 `ctx.set(f"page:{ctx.session_id}", value)` | `harness:context.data` |
+| 每位伴侣的持久设置 | 声明 `plugin_storage`，后端调用 `ctx.storage.set(f"page:{ctx.session_id}", value)` | `harness:context.data` |
 | 只在当前窗口保留未保存内容 | `harness:page-state`，`action: "set"` 并传 `state` | 同类型，`action: "get"` |
 | 打开某项内容时再读取 | 后端维护数据 | `harness:page-data`，可传 `resource` |
 
@@ -159,7 +159,7 @@ async function roll(sessionId) {
 | `test` | 传 `model_id, revision`。宿主展示请求与费用确认，取消返回 `{cancelled: true}`。确认后可能产生实际费用。 |
 | `connection_catalog` | 另需 `model_connection_catalog`。传 `connection_id, revision, mode`，`mode` 取 `test` 或 `list`。宿主使用保存的连接和凭据向服务商请求一次模型目录。 |
 
-上表全部操作都需要 `model_config`。请求对象、修订号和错误详见 [HTTP 接口](../../api/接口文档.md)。
+上表全部操作都需要 `model_config`。编辑连接时保留 `reasoning_protocol` 策略。可选 `auto` 自动识别、`openai_responses` 固定 Responses、`openai` 固定聊天补全等。登记模型及测试计划的只读 `effective_protocol` 表示实际协议，请勿将它写回连接或登记表单。请求对象、修订号和错误详见 [HTTP 接口](../../api/models.md)。
 
 ## 操作记录与日志
 
@@ -222,3 +222,9 @@ const page = await HarnessPage.request(
 <textarea id="body"></textarea>
 <expand-field for="body" label="条目正文"></expand-field>
 ```
+
+### 主动联系授权
+
+声明 `event_turn` 的页面用 `HarnessPage.request("harness:event-turn", {session_id, action, jobs, tools, limits})`。任务名使用本插件短名，tools 可省略以选择当前可用工具。[授权参数与回执](../../api/plugins.md#事件回合授权)沿用 HTTP 定义。页面桥绑定当前窗口、插件、伴侣和角色。启用前宿主重新预览并要求用户确认费用、数据接收方、托盘驻留和执行范围。页面不能自行传入 confirmed 跳过确认。完整预览还须声明 `turn_preview`，否则只返回预览限制。暂停和恢复作用于本机实例。
+
+确认单次约定时，用 `harness:command` 调用本插件控制命令，附 `confirm_basis: true` 和 `basis_summary`，写明联系时间和内容。宿主弹窗被拒绝时不会调用命令。返回后按原伴侣重读状态，切换伴侣后丢弃旧响应。

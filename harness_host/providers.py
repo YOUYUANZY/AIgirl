@@ -7,10 +7,10 @@ from types import ModuleType
 from typing import Literal
 from urllib.parse import urlsplit
 
-from . import anthropic_api, gemini_api
+from . import anthropic_api, gemini_api, responses_api
 
 
-Protocol = Literal["auto", "compatible", "deepseek", "openrouter", "openai", "glm", "kimi", "qwen",
+Protocol = Literal["auto", "compatible", "deepseek", "openrouter", "openai", "openai_responses", "glm", "kimi", "qwen",
                    "anthropic", "gemini", "gemini_openai"]
 DASHSCOPE = {"dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com",
              "cn-hongkong.dashscope.aliyuncs.com"}
@@ -22,7 +22,19 @@ OFFICIAL = {
 }
 
 
-def reasoning_protocol(base_url: str | None, protocol: Protocol = "auto") -> Protocol:
+# 仅为已知的通用文本/视觉及推理型号选用 Responses。音频、搜索和 chat-latest 等别名不推断。
+RESPONSES_MODELS = {
+    "gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano",
+    "o1", "o1-pro", "o3", "o3-mini", "o3-pro", "o4-mini",
+    "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5-pro", "gpt-5-codex",
+    "gpt-5.1", "gpt-5.1-codex", "gpt-5.1-codex-mini", "gpt-5.1-codex-max",
+    "gpt-5.2", "gpt-5.2-pro", "gpt-5.2-codex", "gpt-5.3-codex",
+    "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.4-pro", "gpt-5.5", "gpt-5.5-pro",
+    "gpt-5.6-terra", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra",
+}
+
+
+def reasoning_protocol(base_url: str | None, protocol: Protocol = "auto", model: str = "") -> Protocol:
     if protocol != "auto":
         return protocol
     address = urlsplit(base_url or "")
@@ -30,6 +42,10 @@ def reasoning_protocol(base_url: str | None, protocol: Protocol = "auto") -> Pro
         return "compatible"
     host = address.hostname or ""
     path = address.path.rstrip("/")
+    if (address.netloc.lower() in ("api.openai.com", "api.openai.com:443") and path == "/v1"
+            and not address.query and not address.fragment
+            and re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model) in RESPONSES_MODELS):
+        return "openai_responses"
     if host == "generativelanguage.googleapis.com":
         return "gemini_openai" if path.endswith("/openai") else "gemini"
     if path.endswith("/compatible-mode/v1") and (
@@ -57,6 +73,10 @@ def _openai_ignored(name, thinking, values):
     if not (re.match(r"^o\d", name) or name.startswith(("gpt-5", "gpt-6"))):
         return set()
     return PENALTIES | SAMPLING if thinking or not name.startswith(("gpt-5.", "gpt-6.")) else PENALTIES
+
+
+def _responses_ignored(name, thinking, values):
+    return PENALTIES | _openai_ignored(name, thinking, values)
 
 
 def _deepseek_ignored(name, thinking, values):
@@ -101,6 +121,7 @@ PROTOCOL_RULES: dict[Protocol, ProtocolRules] = {
     "compatible": ProtocolRules(),
     "openrouter": ProtocolRules(levels=OPENROUTER_LEVELS, replay="details"),
     "openai": ProtocolRules(levels=OPENROUTER_LEVELS, reasoning_field="reasoning_effort", ignored=_openai_ignored),
+    "openai_responses": ProtocolRules(levels=OPENROUTER_LEVELS, native_api=responses_api, ignored=_responses_ignored),
     "deepseek": ProtocolRules(
         levels=DEEPSEEK_LEVELS, reasoning_field="thinking", replay="required_content",
         legacy_limit=True, ignored=_deepseek_ignored),

@@ -1,6 +1,6 @@
 """原生编排选择、生成参数解析和策略候选校验。"""
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from uuid import uuid4
 from math import isfinite
 from typing import Annotated
@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from .errors import HostError
 from .models import CompatibleChatFactory
 from .providers import ignored_generation
+from .prompt_tags import material_input, model_text, preview_row
 from .sdk import Context, GENERATION_FIELDS, MaterialUse, PolicyState, PromptMessage, TurnAssembly, TurnInput, TurnSettings
 from .store import encode
 from .turn_facts import FactDependency, FactRead, bounded_sample
@@ -62,7 +63,8 @@ class SelectedPolicy:
                 "revision": self.settings.revision, "status": "ready", "draft": self.draft}
 
 
-def resolve_policy(host, session, selection, *, operation=None, draft=None, role_id="native", delivery="synchronous"):
+def resolve_policy(host, session, selection, *, operation=None, draft=None, role_id="native", delivery="synchronous",
+                   trigger="normal"):
     if not selection or selection["policy"] is None:
         return None
     policy, option = selection["policy"], selection["option"]
@@ -71,7 +73,9 @@ def resolve_policy(host, session, selection, *, operation=None, draft=None, role
     provider = plugin.registry.turn_policies.get(name) if plugin else None
     if provider is None:
         raise HostError("turn_policy_unavailable", "所选编排当前不可用，请切回基础编排或恢复插件", 409)
-    context = Context(host, plugin, operation, session, None, "turn_policy", readonly=True)
+    if trigger == "event" and ("turn_policy", name) not in plugin.registry.event_extensions:
+        raise HostError("event_policy_unsupported", "所选编排未声明支持无新输入的事件回合，请更新或调整编排", 409)
+    context = Context(host, plugin, operation, session, None, "turn_policy", readonly=True, trigger=trigger)
     context._fact_scope = (role_id, delivery)
     try:
         settings = provider.resolve(context, option, draft)
@@ -142,13 +146,21 @@ def effective_generation(selected, model, reasoning=None):
 
 
 def list_sources(active, session, role):
-    return [{"id": f"{owner}.{key}", "title": spec.source.title, "position": spec.source.position,
-             "preview": spec.preview, "readable": spec.source.readable, "copyable": spec.source.copyable}
-            for owner, plugin in active.items() for key, spec in plugin.registry.contexts.items()
-            if spec.source and spec.selection.matches(session, role, "chat")]
+    sources = []
+    for owner, plugin in active.items():
+        for key, spec in plugin.registry.contexts.items():
+            source = spec.source
+            if not source or not spec.selection.matches(session, role, "chat"):
+                continue
+            item = {"id": f"{owner}.{key}", "title": source.title, "position": source.position,
+                    "preview": spec.preview, "readable": source.readable, "copyable": source.copyable}
+            if guide := plugin.manifest.material_help.get(key):
+                item["help"] = guide
+            sources.append(item)
+    return sources
 
 
-def assemble_policy(selected, history, materials, text, *, preview=False, quoted_input=False):
+def assemble_policy(selected, history, materials, current: TurnInput, *, preview=False, quoted_input=False):
     """将选出的引用和文本变成模型消息，保留可供预览的来源。"""
     pieces = {}
     for entry in history:
@@ -157,13 +169,8 @@ def assemble_policy(selected, history, materials, text, *, preview=False, quoted
         pieces[ref] = (TurnInput(ref, "history", entry["role"], content, "历史"), content)
     for index, item in enumerate(materials):
         ref = f"material:{index}"
-        content = item.get("text")
-        pieces[ref] = (TurnInput(ref, "role" if item.get("role_material") else "material", "system",
-                                 content if item.get("readable", True) else None,
-                                 item.get("title", item["id"]), source=item.get("source"),
-                                 item_id=item.get("item_id"), position=item.get("position"),
-                                 status=item["status"], copyable=item.get("copyable", False)), content)
-    pieces["input"] = (TurnInput("input", "input", "user", text, "本轮输入"), text)
+        pieces[ref] = (material_input(item, ref), item.get("text"))
+    pieces[current.ref] = (current, current.text)
     try:
         result = selected.assemble(selected.context, selected.settings, tuple(item for item, _ in pieces.values()))
         if not isinstance(result, TurnAssembly):
@@ -171,7 +178,7 @@ def assemble_policy(selected, history, materials, text, *, preview=False, quoted
         used, messages, rows, origins = set(), [], [], {}
         for candidate in result.items:
             name = None
-            message_id = None
+            message = None
             if isinstance(candidate, PromptMessage):
                 refs = candidate.source_refs
                 if (candidate.role not in MESSAGE_TYPES or not isinstance(candidate.text, str)
@@ -190,20 +197,24 @@ def assemble_policy(selected, history, materials, text, *, preview=False, quoted
                     raise ValueError("编排含无效或重复的材料引用")
                 used.add(candidate)
                 item, content = pieces[candidate]
-                refs = (candidate,) if item.kind in {"history", "input"} else ()
+                refs = (candidate,) if item.kind in {"history", "input", "event"} else ()
             if quoted_input and refs == ("input",) and not content.strip():
                 content = "（本条消息的正文经编排后为空）"
                 item = replace(item, text=content)
             if item.status == "ready" and (content or isinstance(candidate, str)):
                 identifier = item.ref.removeprefix("history:") if item.kind == "history" else None
                 message_id = identifier or uuid4().hex
-                messages.append(MESSAGE_TYPES[item.role](content=content, id=message_id, name=name))
+                message = MESSAGE_TYPES[item.role](content=model_text(item, content), id=message_id, name=name)
+                messages.append(message)
                 if refs:
                     origins[message_id] = refs
             if preview:
-                rows.append({**asdict(item), "_message_id": message_id, **({"name": name} if name else {})})
-        if "input" not in used:
-            raise ValueError("编排须包含一次本轮输入")
+                row = preview_row(item, message)
+                if name:
+                    row["name"] = name
+                rows.append(row)
+        if current.ref not in used:
+            raise ValueError("编排须包含一次" + current.title)
         if any(not isinstance(source, str) for source in result.missing_sources):
             raise ValueError("缺失材料须以来源 ID 报告")
         if result.state is not None:
@@ -221,7 +232,7 @@ def assemble_policy(selected, history, materials, text, *, preview=False, quoted
     except HostError:
         raise
     except Exception as error:
-        raise HostError("turn_assembly_invalid", "编排含无效或重复引用，或缺少本轮输入", 409) from error
+        raise HostError("turn_assembly_invalid", "编排含无效或重复引用，或缺少" + current.title, 409) from error
     selection = {"history_ids": [entry["id"] for entry in history if f"history:{entry['id']}" in used],
                  "missing_sources": list(dict.fromkeys(result.missing_sources))}
     if result.diagnostics:

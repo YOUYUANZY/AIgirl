@@ -15,7 +15,7 @@ Use a synchronous send when a script needs one complete reply. For a chat window
 | `PATCH /native/sessions/{session}` | `{"name":"夏夏"}` | 200 with `id`, `name`, and `operation_id`. |
 | `DELETE /native/sessions/{session}` | No body | 200 with `session_id`, `operation_id`, and `model_calls: 0`. You can retrieve the result with the original operation ID. |
 
-These operations make no model calls. A missing session returns 404.
+A missing session returns 404.
 
 **Permanent deletion** removes the companion's avatar, custom background, entire timeline, historical media held by the host, and reply associations. Once the deletion commits, in-flight replies can no longer publish. The host keeps the global background, avatars and backgrounds for the user and other companions, cost records, diagnostics, and private plugin data.
 
@@ -72,6 +72,8 @@ Each request submits one input. For example, while waiting for a reply, the user
 ### Polling and resuming
 
 **`GET /native/sessions/{session}/reply-state`**
+
+For `trigger: "event"`, last_seen_input_id is null. A valid new input cancels pending actions and starts a normal reply. Committed assistant messages carry `event_turn: true`. A stopped or failed event returns to idle and cannot be resumed. See [event turn permissions](plugins.md#event-turn-permissions).
 
 | `phase` | Client behavior |
 | --- | --- |
@@ -140,4 +142,4 @@ The example asks “Is this the day you meant?” The target must already be pub
 
 List and single-message responses include one level of quoted content in `reply_to`, with `id`, `role`, and `parts`. Each part has `kind` and `content`. The `display` view transforms quoted text using the target's own context. Unquoted messages omit this field. Quote relationships persist with the session and are deleted with it.
 
-Previews preserve the regular message text and one level of quoted content. When a message appears as a system message or a replayed tool call, its quote may appear separately as user-provided material. For Claude, Gemini and reasoning-enabled or default-mode DeepSeek and Kimi tool calls, the preview shows earlier bubbles in the public history format used by the connection. If the model tries to quote an ambiguous target, it receives a tool result explaining the ambiguity. The host publishes the reply and saves the relationship only after it resolves the target. Reading and previewing messages make no model calls.
+Previews preserve the regular message text and one level of quoted content. When a message appears as a system message or a replayed tool call, its quote may appear separately as user-provided material. For Claude, Gemini and reasoning-enabled or default-mode DeepSeek and Kimi tool calls, the preview shows earlier bubbles in the public history format used by the connection. If the model tries to quote an ambiguous target, it receives a tool result explaining the ambiguity. The host publishes the reply and saves the relationship only after it resolves the target.
