@@ -115,6 +115,16 @@ curl.exe --form "package=@$package" "$base/native/plugins"
 
 **`POST /native/sessions/{session}/actions/{name}`** 用于已登记的消息动作。提交 `message_id`，成功返回 `operation_id` 和 `result`。相同已完成操作可重取结果。缺少会话、消息或动作返回 404。
 
+### 现实时间设置
+
+`GET /native/plugins/real_time/page-data` 返回 `revision`、`settings`、`defaults` 和格式预览所用的 `sample`、`required`、`separators`、`current`、`history`。对全部伴侣生效。保存时调用 `POST /native/commands/real_time.configure`，请求示例为
+
+```json
+{"arguments":{"revision":0,"settings":{"current_enabled":true,"history_enabled":true,"tool_enabled":true,"minimum_gap_minutes":10,"current_format":"YYYY-MM-DD HH:mmZ dddd","history_format":"YYYY-MM-DD HH:mm"}}}
+```
+
+三个开关分别控制普通聊天的当前提示、历史标注和查时工具。分钟数为非负整数，格式规则见[现实时间](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/real_time/README.md)。成功时返回 200，`result` 含新修订号和已保存设置。收到 409 `real_time_conflict` 时保留草稿并重新读取，422 `real_time_invalid` 时检查字段和格式。
+
 ## 后台任务
 
 `session_job` 归属于宿主绑定的伴侣，操作目标为 `job/{插件}.{任务}`。通过[操作详情](operations.md#操作列表与详情)查执行结果和用量，通过[停止接口](operations.md#查询与停止)请求取消。取消后的终态以操作记录为准。

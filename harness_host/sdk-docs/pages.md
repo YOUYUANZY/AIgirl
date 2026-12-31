@@ -111,6 +111,7 @@ async function roll(sessionId) {
 | 请求 | 能力 | 载荷和行为 |
 | --- | --- | --- |
 | `harness:command` | `command` | `command` 填本插件命令短名，`arguments` 填参数对象。按登记范围提供 `session_id` 和 `message_id`。宿主确定插件身份，校验会话与目标。 |
+| `harness:draft-insert` | `draft_insert` | 仅当前聊天的[图片选择器](#图片选择器)可在光标处插入文字。 |
 | `harness:draft` | `draft` | 传当前 `session_id`。`action: "get"` 读取草稿，`action: "set"` 配合 `text` 填入正文。 |
 | `harness:turn-preview` | `turn_preview` | 传 `session_id, text`，可附 `reply_to_message_id, role_id, delivery`。默认使用当前角色和发送方式。 |
 | `harness:turn-policy` | 按操作声明 | 传 `session_id, action`。下表列出可用操作。 |
@@ -132,8 +133,11 @@ async function roll(sessionId) {
 
 | 请求 | 载荷和结果 |
 | --- | --- |
+| `harness:draft-insert` | 传 `request_id`、当前 `session_id` 和非空字符串 `text`。成功回执的 `data` 只有 `{inserted: true}`。 |
 | `harness:image-import` | 传当前 `session_id`、`filename` 和 `file`（`File` 或 `Blob`）。返回导入结果。 |
-| `harness:image-choose` | 在模态选择器中传 `session_id, id, name` 和可选的 `lore`。`id` 和 `lore` 只能含 1 至 80 个 ASCII 字母、数字、下划线或连字符。宿主填入 `owner`，返回图片引用并回到聊天。 |
+| `harness:image-choose` | 在聊天选择器中传 `session_id, id, name` 和可选的 `lore`。`id` 和 `lore` 只能含 1 至 80 个 ASCII 字母、数字、下划线或连字符。宿主填入 `owner`，返回图片引用并回到聊天。 |
+
+声明 `draft_insert` 的选择器在输入框上方展开。只在当前会话的 `picker` 打开且输入框可编辑时接受插入，其他页面、会话不符或文本无效时返回 `error`。选中文字时替换选区，光标移到新文字之后，保留图片和引用。面板保持打开，消息由用户发送。此能力不提供草稿正文或选区信息。未声明该能力的图库沿用模态窗口。
 
 用 `/native/plugins/{owner}/images/{id}/thumbnail` 读取缩略图。`draft_image` 只包含属于本提供方的草稿图片引用。
 

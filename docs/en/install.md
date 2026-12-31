@@ -14,7 +14,15 @@ Open **聊天设置** (Chat settings) in the upper right of the conversation to 
 
 ## Upgrade from an earlier version
 
-**AIgirl 1.2.0 uses plugin API v2. It cannot run v1 plugins.** Files that plugins saved in their own directories stay in place. The new version doesn't automatically import settings and other key-value data that plugins stored in the old host database. **Before disabling any plugins**, do the following in the old app.
+### Upgrading from 1.2.x
+
+Save drafts, quit completely and back up the data folder. Reopen AIgirl and update the app under **设置 → 关于与更新** (Settings → About and updates). Then install compatible updates under **插件 → 更新** (Plugins → Updates) and restart. Both versions use plugin API v2. You can leave your v2 plugins enabled.
+
+Presets 3.10.0 uses a token budget and ignores old message counts. Input costs may increase. Check **预览请求** (Preview request) in Presets. If you need to return to an earlier version, use your pre-upgrade backup.
+
+### Upgrading from 1.1.x or earlier
+
+**AIgirl 1.2.0 and later use plugin API v2. They cannot run v1 plugins.** Files that plugins saved in their own directories stay in place. The new version doesn't automatically import settings and other key-value data that plugins stored in the old host database. **Before disabling any plugins**, do the following in the old app.
 
 - In **预设** (Presets), select each custom preset, click **导出 JSON** (Export JSON) and check that the file was saved. The export excludes persistent variables. Save any current values you want to keep separately.
 - Copy your custom text from **技能** (Skills) to a local file.
@@ -54,6 +62,7 @@ Click the tray icon to restore the window. A fresh installation also lets you do
 Install [Proactive conversations](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/proactive.md), select a companion and open **插件 → 主动会话**. Choose an interactive chat model with tool support. Occasional check-ins and contact at agreed times require separate permissions. Both are off by default. Click **预览并开启** (Preview and enable) to check the model, tools and services that will receive data. You can set daily limits on attempts, conversations started and media sent. Blank means unlimited.
 
 - Granting permission also keeps AIgirl in the tray when you close the window. At the scheduled time, the model uses your conversation to decide whether to speak. You may still be charged if it stays silent.
+- If you miss the silent alert, a red dot stays on the tray icon. The sidebar badge counts companions with unread check-ins. Right-click the tray icon or open the sidebar and select **查看新消息** (View new messages) to jump to the latest one. You can also select a companion marked with a dot. Restoring the window or restarting AIgirl keeps messages unread.
 - Set quiet hours for a companion or right-click the tray icon and select **暂停主动会话** (Pause proactive conversations) to pause all companions' check-ins and appointments. The pause survives restarts. Ordinary chats and other tasks continue.
 - A companion can miss an appointment if busy, if the app has quit or if the computer is asleep or off. Expired appointments are skipped. Set a separate alarm for important reminders.
 

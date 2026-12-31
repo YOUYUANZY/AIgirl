@@ -12,8 +12,9 @@ Choose an API based on what starts the action.
 | --- | --- | --- |
 | Run a command when someone clicks a button in chat | [Commands and buttons](python.md#commands-and-buttons) | The dice example below |
 | Let a companion decide when to look up earlier messages | [Tools](chat.md#tool-selection-and-construction) | [Chat history](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/chat_history/plugin.py) |
-| Include the current time in each turn | [Material providers](chat.md#material-providers) | [Real time](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/real_time/plugin.py) |
+| Mark breaks in history and provide a time lookup tool | [Material providers](chat.md#material-providers) | [Real time](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/real_time/plugin.py) |
 | Turn a recording into a draft | [Speech transcription](chat.md#speech-transcription) | [Local transcription and upload consent](../api/media.md#transcribe-a-recording) |
+| Insert emoji at the cursor without reading the draft | [Image picker](pages.md#image-picker) with `draft_insert` | [Stickers](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/stickers.md) |
 | Manage content on a separate page | [Page messages](pages.md) | [Stickers](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/stickers.md) |
 | Keep settings, files or a database across code updates | [Plugin data](python.md#plugin-data) | [Skills](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/skills.md), [Memory](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/memory.md) |
 | Organize information periodically while the app is open | [Background jobs](python.md#background-jobs) | [Memory](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/memory.md) |

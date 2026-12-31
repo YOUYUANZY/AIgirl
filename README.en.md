@@ -21,7 +21,13 @@ All you need for text chat is a model connection. Add plugins to quote an old me
 
 ## Quick start
 
-**Export your custom content before upgrading.** AIgirl 1.2.0 uses plugin API v2 and doesn't automatically import plugin settings from the old host database.
+**Upgrading from 1.2.x**
+
+Save drafts, quit completely and back up the data folder. Reopen AIgirl and update the app under **设置 → 关于与更新** (Settings → About and updates). Then install compatible updates under **插件 → 更新** (Plugins → Updates) and restart. Both versions use plugin API v2. You can leave your v2 plugins enabled.
+
+**Upgrading from 1.1.x or earlier**
+
+Export your custom content first. AIgirl does not automatically import plugin settings from the old host database.
 
 - Before disabling plugins, use **导出 JSON** in **预设** (Presets) for each custom preset. Save persistent variables separately because the JSON excludes them. Copy your custom skill text and note your voice settings.
 - Quit, [back up the entire data folder and follow the upgrade steps](docs/en/install.md#upgrade-from-an-earlier-version). Then import and select presets again, restore skills and variables, and reconfigure Voice.
@@ -65,8 +71,8 @@ In **插件页面** (Plugin pages), pin a page to the sidebar or click **说明*
 | What you can do | Recommended plugins |
 | --- | --- |
 | Find an old message and quote the exact words | [Chat history](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/chat_history.md) · [Quote reply](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/quote_reply.md) |
-| Keep a journal and give the model a sense of time between messages | [Memory](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/memory.md) · [Real time](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/real_time.md) |
-| Organize stickers and choose skills for each companion | [Stickers](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/stickers.md) · [Skills](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/skills.md) |
+| Keep a journal, mark breaks in chat history and let your companion check the time | [Memory](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/memory.md) · [Real time](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/real_time.md) |
+| Send emoji, organize stickers and choose skills for each companion | [Stickers](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/stickers.md) · [Skills](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/skills.md) |
 | Choose different models for chat and memory, and inspect the tools they can use | [Model manager](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/model_manager.md) · [Tool manager](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/tool_manager.md) |
 
 To see how many model calls went into a reply and how much they cost, select [Logs](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/logs.md) and [Usage](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/usage.md) in Discover.
@@ -80,6 +86,8 @@ The instructions in **设置 → 系统提示词** (Settings → System prompt) 
 Install [Proactive conversations](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/proactive.md) to let a companion check in occasionally or only when you agree on a time, such as “Come back in half an hour.” Both options are off by default. Select a companion with an interactive chat model, open **插件 → 主动会话** and click **预览并开启** (Preview and enable) for the option you want. Review the model, tools, daily limits and services that will receive data.
 
 Granting permission also keeps AIgirl running in the tray when you close the window. A check-in can cost money even if the model decides to stay silent. Your companion may miss an agreed time if your computer is asleep, the app has quit or quiet hours are in effect. Set a separate alarm for important reminders. Right-click the tray icon to pause check-ins for all companions. You can still chat as usual.
+
+If you miss a Windows alert, a red dot stays on the tray icon and the sidebar badge counts companions with unread check-ins. Right-click the tray icon or open the sidebar and choose **查看新消息** (View new messages) to jump to the latest one.
 
 ## Model support
 

@@ -111,7 +111,12 @@
 | --- | --- |
 | `input_wait_ms`、`continue_wait_ms`、`max_typing_ms` | 非负整数，单位毫秒。 |
 | `characters_per_second` | 正整数，每秒字符数。 |
+| `timeline_gap_minutes` | 正整数，默认 10 分钟。同一自然日内，相邻消息间隔达到该值时，聊天窗口显示 `HH:mm`。 |
 | `simulate_typing`、`split_lines` | 布尔值，分别控制模拟输入和按行拆分。 |
+
+同时开启两项时，聊天页将伴侣新回复的非空行依次显示。首个气泡无需补等，之后每个文字气泡按可见字符数和 `characters_per_second` 计时，分别受 `max_typing_ms` 限制。同一条消息的行间不另加 `continue_wait_ms`。拆行保留消息 ID、原文与引用，读取历史无需等待。
+
+聊天窗口按本地时间显示，首条有时间的消息和跨日后的首条消息显示完整日期和时分。时间标签不改变回复分组。更改间隔立即应用于已有消息，只影响界面。旧实例文件缺少 `timeline_gap_minutes` 时使用配置值，旧版请求省略此字段时保留当前值。
 
 200 响应含生效视图、`operation_id`、`model_calls: 0`。进行中的回复仍按原节奏执行。修订冲突返回 409 `pacing_conflict`，写入失败返回 500 `pacing_write_failed`。
 

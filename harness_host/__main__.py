@@ -42,7 +42,10 @@ def desktop_controls(host):
 
     def message(session_id, message_id, first):
         with lock:
-            send(session_id=session_id, message_id=message_id, first=first)
+            # 从消息提交到获得管道锁之间，可能已有其他伴侣发言，或该消息已读、已删除。
+            unread = host.event_turns.state()["unread"]
+            if {"session_id": session_id, "message_id": message_id} in unread:
+                send(session_id=session_id, message_id=message_id, first=first, unread=unread)
 
     def command(line):
         if host.updates.frozen or line not in (b"pause\n", b"resume\n"):

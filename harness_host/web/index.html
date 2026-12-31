@@ -26,6 +26,7 @@
           <h2 id="sessions-title">我的伴侣</h2>
           <button id="new-session" type="button" aria-label="新建伴侣" aria-haspopup="dialog"><i class="icon plus"></i>新建</button>
         </div>
+        <button id="unread-jump" type="button" hidden title="定位最近一条未读主动消息">查看新消息<span></span></button>
         <div id="sessions"></div>
         <div id="session-extensions"></div>
       </section>
@@ -233,7 +234,7 @@
         <form id="chat-pacing-form" class="settings-section" hidden>
           <fieldset disabled>
             <legend><h1>聊天节奏</h1></legend>
-            <p>所有伴侣共用。保存后，显示选项立即生效，时间设置从下一轮回复生效。</p>
+            <p>所有伴侣共用。保存后，消息显示立即更新，接话和打字设置从下一轮回复生效。</p>
             <h2>接话时间</h2>
             <div class="settings-fields">
               <label>
@@ -247,11 +248,15 @@
             </div>
             <h2>消息显示</h2>
             <div class="settings-fields">
+              <label>
+                <span>时间显示间隔<small>同一天内，相邻消息间隔达到设定值时显示时分。跨天时始终显示日期和时间。</small></span>
+                <span class="setting-number"><input name="timeline_gap_minutes" type="number" min="1" max="2147483647" step="1" required>分钟</span>
+              </label>
               <label><span>按换行拆成多个气泡</span><input name="split_lines" type="checkbox"></label>
-              <label><span>模拟打字时间</span><input name="simulate_typing" type="checkbox" aria-controls="typing-options"></label>
+              <label><span>模拟打字时间<small>首个气泡无需额外等待。之后每个文字气泡按字数单独计时，包括换行拆出的气泡。</small></span><input name="simulate_typing" type="checkbox" aria-controls="typing-options"></label>
               <div id="typing-options">
                 <label><span>打字速度</span><span class="setting-number"><input name="characters_per_second" type="number" min="1" step="1" required>字符/秒</span></label>
-                <label><span>最长模拟时间</span><span class="setting-number"><input name="max_typing_ms" type="number" min="0" step="1" required>毫秒</span></label>
+                <label><span>每个气泡最长模拟时间</span><span class="setting-number"><input name="max_typing_ms" type="number" min="0" step="1" required>毫秒</span></label>
               </div>
             </div>
             <div class="settings-actions" id="pacing-actions">
@@ -458,6 +463,6 @@
   </form>
 </dialog>
 <dialog id="history-location" aria-label="原消息及附近记录"><button id="history-latest" type="button">回到最新消息</button><div id="history-neighbors"></div></dialog>
-<dialog id="image-dialog" aria-label="表情"><button id="close-image-dialog" type="button">返回聊天</button><div id="image-frame"></div></dialog>
+<dialog id="image-dialog" aria-label="表情"><button id="close-image-dialog" class="icon-only x" aria-label="返回聊天" title="返回聊天" type="button"></button><div id="image-frame"></div></dialog>
 </body>
 </html>

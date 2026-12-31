@@ -548,6 +548,7 @@ class Host:
         if not self.interactive.delete_session(operation.session):
             raise HostError("session_missing", "伴侣不存在或已删除", 404)
         self.event(operation.id, "host", "session_deleted", {"session_id": operation.session})
+        self.event_turns._desktop("desktop_settings")
         self.notify(operation, "session_deleted", {})
         return {"operation_id": operation.id, "session_id": operation.session, "model_calls": 0}
 

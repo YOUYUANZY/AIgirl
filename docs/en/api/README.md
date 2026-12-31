@@ -84,10 +84,11 @@ Here, `时间线不存在` means “The timeline does not exist.” Branch on th
 
 | Field | Meaning |
 | --- | --- |
-| `host_api`, `capabilities`, `fake` | Plugin API version (currently `2`), supported capabilities and whether the local fake model is active. The HTTP API remains at v1. |
+| `host_api`, `capabilities`, `fake` | Plugin API version (currently `2`), supported capabilities and whether the local fake model is active. Check `capabilities` for `draft_insert` before using [cursor insertion](../sdk/pages.md#image-picker). The HTTP API remains at v1. |
 | `model_ready`, `model_config_error`, `default_model` | Availability of the global default model binding, any configuration error, and the default model's display name or `null`. |
 | `roles`, `models`, `tools` | Roles may include `model_name` and `interactive`. The latter contains `available`, `model_id`, and `reason`. Look up the effective model for the built-in `native` role per companion. |
 | `pages`, `actions`, `commands`, `placements` | Pages, actions, commands, and UI locations successfully registered at startup. |
+| `timeline_gap_minutes` | Minutes between adjacent messages that trigger a same-day time label. See [Chat pacing](settings.md). |
 | `reply_poll_interval_ms`, `reply_idle_poll_interval_ms`, `split_chat_lines` | Polling intervals during generation and while idle, in milliseconds, and whether to split chat text into lines. |
 | `message_quote`, `image_libraries`, `transcribers` | Current quoting capability, image libraries, and transcription providers. Each transcriber has an `id` and a `title`. External services also expose `upload_target` (destination) and `upload_allowed` (persistent permission). |
 | `photo_max_bytes`, `recording_max_bytes` | Maximum bytes per photo and per recording. Both limits are currently 8 MiB. |

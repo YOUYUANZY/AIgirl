@@ -176,7 +176,7 @@ class ChatPrompt:
         return self.view()["revision"]
 
 
-class ChatPacing(BaseModel):
+class LegacyChatPacing(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
     input_wait_ms: int = Field(ge=0, le=2147483647)
     continue_wait_ms: int = Field(ge=0, le=2147483647)
@@ -186,10 +186,20 @@ class ChatPacing(BaseModel):
     split_lines: bool
 
 
+class ChatPacing(LegacyChatPacing):
+    timeline_gap_minutes: int = Field(gt=0, le=2147483647)
+
+    def resolve(self, settings: "ChatPacing | LegacyChatPacing | None"):
+        """旧实例和旧客户端缺少显示间隔，分别沿用配置值和当前值。"""
+        if settings is None or isinstance(settings, ChatPacing):
+            return settings
+        return ChatPacing(**settings.model_dump(), timeline_gap_minutes=self.timeline_gap_minutes)
+
+
 class PacingUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
-    settings: ChatPacing | None
+    settings: ChatPacing | LegacyChatPacing | None
 
 
 class PacingSettings:
@@ -198,7 +208,8 @@ class PacingSettings:
         self.defaults = ChatPacing.model_validate(defaults)
         self.lock = RLock()
         try:
-            self.saved = ChatPacing.model_validate_json(self.path.read_bytes())
+            saved = TypeAdapter(ChatPacing | LegacyChatPacing).validate_json(self.path.read_bytes())
+            self.saved = self.defaults.resolve(saved)
         except FileNotFoundError:
             self.saved = None
         except (ValidationError, OSError) as error:
@@ -220,14 +231,15 @@ class PacingSettings:
         with self.lock:
             if update.revision != self.view()["revision"]:
                 raise HostError("pacing_conflict", "聊天节奏已更新，请重新载入", 409)
+            settings = self.current.resolve(update.settings)
             try:
-                if update.settings is None:
+                if settings is None:
                     self.path.unlink(missing_ok=True)
                 else:
-                    replace_text(self.path, update.settings.model_dump_json(indent=2))
+                    replace_text(self.path, settings.model_dump_json(indent=2))
             except OSError as error:
                 raise HostError("pacing_write_failed", "保存聊天节奏失败", 500) from error
-            self.saved = update.settings
+            self.saved = settings
             return self.view()
 
 

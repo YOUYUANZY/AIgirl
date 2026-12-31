@@ -12,7 +12,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict
 from uuid import uuid4
 
-from .context_window import QuoteTarget, RequestWindow, MESSAGE_OVERHEAD, estimate, message_cost
+from .context_window import MaterialProjector, QuoteTarget, RequestWindow, MESSAGE_OVERHEAD, estimate, message_cost
 from .models import CompatibleChatFactory, PUBLIC_HISTORY_PREFIX
 from .providers import protocol_rules
 from .tool_catalog import bind_selected
@@ -289,8 +289,9 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
                 detail = {"source": "当前不可用", "version": "版本不符", "fact_provider_failed": "来源读取失败"}.get(reason, reason)
                 raise HostError("fact_dependency_unavailable", f"「{owner}」需要 {dep.id} v{dep.version} · {detail}", 409) from facts.failures.get(dep.id)
     material_use = policy.settings.material_use if policy is not None else None
-    materials = collect_turn_materials(host, turn, role.system, history, active, contexts,
-                                       preview=preview, material_use=material_use, history_upper=history_upper)
+    materials, material_projects = collect_turn_materials(
+        host, turn, role.system, history, active, contexts, preview=preview,
+        material_use=material_use, history_upper=history_upper)
     if not preview:
         host.event(operation, "host", "turn_materials_collected",
                    {"history_count": host.store.history_count(session, history_upper) if bounded else len(history),
@@ -306,7 +307,8 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
     state = None
     project = None
     if event:
-        current = TurnInput("event", "event", "system", event_prompt(cause), "宿主事件", source="host.trigger")
+        event_text = event_prompt(cause, history[-1]["role"] if history else None)
+        current = TurnInput("event", "event", "system", event_text, "宿主事件", source="host.trigger")
         plan["trigger"] = cause
     else:
         current = TurnInput("input", "input", "user", text, "本轮输入")
@@ -373,8 +375,11 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
                     rows.append({**row, "_message_id": call.id, "text": encode(call.tool_calls[0]), "title": "历史发送"})
                     rows.append(dict(asdict(TurnInput("", "tool_result", "tool", receipt.text, "工具回执")), _message_id=receipt.id))
             plan["messages"] = rows
+    if project is not None and (material_use is None or material_use.history_projection is None):
+        material_projects = ()
     window = RequestWindow.create(turn.limits["model"], policy.settings.context_window_tokens if policy else None,
-                                  schemas, history, origins, project, input_time, trigger=trigger)
+                                  schemas, history, origins, project, input_time, trigger=trigger,
+                                  material_projects=material_projects)
     reply_instruction = None
     if delivery == "interactive":
         names = {s["function"]["name"] for s in schemas}
@@ -451,6 +456,9 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
                 messages[index] = updated
                 inline_quotes[message.id] = updated
     projected, refs, notices, report = window.fit(messages, suffix=(reply_instruction,) if reply_instruction else ())
+    if material_projects and plan.get("missing_sources"):
+        used = {source for sides in notices.values() for items in sides.values() for _, _, _, source in items}
+        plan["missing_sources"] = [key for key in plan["missing_sources"] if key not in used]
     plan["context_budget"] = report
     kept_history = [row for row in history if "history:" + row["id"] in refs]
     plan["history_ids"] = [row["id"] for row in kept_history]
@@ -466,9 +474,9 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
         for row in plan["messages"]:
             identifier = row.pop("_message_id", None)
             annotations = notices.get(identifier, {})
-            for text, title, role in annotations.get("before", ()):
+            for text, title, role, source in annotations.get("before", ()):
                 cost_titles.append(title)
-                rows.append(asdict(TurnInput("", "text", role, text, title)))
+                rows.append(asdict(TurnInput("", "text", role, text, title, source=source)))
             if identifier is None or identifier in retained:
                 if row.get("text") is not None and identifier in inline_quotes:
                     updated = inline_quotes[identifier]
@@ -476,9 +484,9 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
                 rows.append(row)
                 if identifier is not None:
                     cost_titles.append(row.get("title") or row["role"])
-            for text, title, role in annotations.get("after", ()):
+            for text, title, role, source in annotations.get("after", ()):
                 cost_titles.append(title)
-                rows.append(asdict(TurnInput("", "text", role, text, title)))
+                rows.append(asdict(TurnInput("", "text", role, text, title, source=source)))
         if reply_instruction:
             title = "即时回复发送要求"
             rows.append(asdict(TurnInput("host:reply_delivery", "text", "system", reply_instruction.text, title)))
@@ -502,6 +510,7 @@ def prepare_turn(host, session, operation, text, role_id, role, model_id, model,
 
 
 def collect_turn_materials(host, turn, system, history, active, contexts, *, preview, material_use, history_upper):
+    projectors = []
     loaded_ids = {entry["id"] for entry in history}
     def has_history_id(key):
         return isinstance(key, str) and (key in loaded_ids or bool(host.store.history(turn.session_id, key, upper=history_upper)))
@@ -531,8 +540,17 @@ def collect_turn_materials(host, turn, system, history, active, contexts, *, pre
                     pending.update(source=f"{owner}.{key}", title=spec.source.title, position=spec.source.position)
                 materials.append(pending)
                 continue
+            if spec.history_projector is not None and (material_use is None or material_use.history_projection is not False):
+                reader = Context(host, plugin, turn.operation_id, turn.session_id, None, turn.mode, turn=turn,
+                                 readonly=True, history_upper=history_upper, trigger=turn.trigger)
+                reader._facts = contexts[owner]._facts
+                project = spec.history_projector(reader)
+                if project is not None:
+                    if not callable(project):
+                        raise HostError("turn_projection_invalid", "材料历史标注工厂须返回函数或空值", 422)
+                    projectors.append(MaterialProjector(f"{owner}.{key}", spec.source.title, project))
             supplied = materials_from(spec.callback(contexts[owner]), owner, key, has_history_id, source=spec.source)
             materials.extend(supplied)
             if turn.operation_id and supplied:
                 host.event(turn.operation_id, owner, "context_added", {"id": key, "count": len(supplied)})
-    return materials
+    return materials, tuple(projectors)

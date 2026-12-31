@@ -71,6 +71,8 @@ A status of `ready` means the policy is available. Once resolved, the response i
 | `GET /native/turn-catalog` | Accepts optional `session` (companion UUID), `role` (default `native`), and `delivery` (default `synchronous`, also accepts `interactive`). Returns `facts`, `materials`, `generation`, and `delivery`. Each fact descriptor includes `id`, `owner`, `version`, `title`, and `schema`. |
 | `GET /native/sessions/{session}/material-sources` | Accepts optional `role`, defaulting to `native`. Each source includes `id`, `title`, `position`, `preview`, `readable`, and `copyable`. |
 
+Both catalogs include `history_projection: true` for sources that can annotate visible history. In `turn-preview`, check `messages` for annotations with the same `source` even when `materials` contains no current text. For example, `real_time.local_time` can mark a previous conversation without repeating the current time. Invalid annotations return 422 `turn_projection_invalid`.
+
 Catalog reads return descriptors without resolving the policy or invoking material callbacks. Omit the companion to inspect the general schema. The `generation` field is `null` when the model parameters are unknown.
 
 ## Tool configuration

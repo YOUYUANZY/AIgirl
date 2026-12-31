@@ -111,7 +111,12 @@ A missing provider returns 404. Local providers and changed destinations return 
 | --- | --- |
 | `input_wait_ms`, `continue_wait_ms`, `max_typing_ms` | Nonnegative integers in milliseconds. |
 | `characters_per_second` | Positive integer in characters per second. |
+| `timeline_gap_minutes` | Positive integer, default 10. On the same local day, the chat window shows `HH:mm` when consecutive messages are at least this many minutes apart. |
 | `simulate_typing`, `split_lines` | Booleans controlling typing simulation and line splitting, respectively. |
+
+With both options enabled, the chat window shows each nonblank line of a new companion reply in sequence. The first bubble has no extra delay. Each subsequent text bubble uses its own visible character count and `characters_per_second`, capped at `max_typing_ms` per bubble. Lines within one message share the same ID, original text and quote target. They incur no additional `continue_wait_ms` delay. History displays immediately.
+
+The first timestamped message and the first message of a new local day show the full date and time. Time labels leave reply groups intact. The interval applies immediately to chat history and affects only the display. Older instance files without `timeline_gap_minutes` inherit the configured value. Older clients that omit it on update preserve the current value.
 
 The 200 response includes the effective view, `operation_id`, and `model_calls: 0`. Replies in progress keep their original pacing. A revision conflict returns 409 `pacing_conflict`. A write failure returns 500 `pacing_write_failed`.
 

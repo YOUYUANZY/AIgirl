@@ -44,6 +44,13 @@ class AmbiguousQuote(HostError):
         self.choices = {"count": count, "first": f"pick:{group}:1", "last": f"pick:{group}:{count}"}
 
 
+@dataclass(frozen=True)
+class MaterialProjector:
+    source: str
+    title: str
+    project: Callable
+
+
 @dataclass
 class RequestWindow:
     limit: int | None
@@ -53,6 +60,7 @@ class RequestWindow:
     turns: dict
     project: Callable | None
     sources: dict
+    material_projects: tuple[MaterialProjector, ...] = ()
     history_costs: dict = field(default_factory=dict)
     offer_quotes: bool = False
     public_history: bool = False
@@ -111,7 +119,8 @@ class RequestWindow:
         raise HostError("quote_target_unavailable", "本步没有匹配的可引用消息", 422)
 
     @classmethod
-    def create(cls, limits, override, schemas, history, origins, project, current_time, *, trigger="normal"):
+    def create(cls, limits, override, schemas, history, origins, project, current_time, *,
+               trigger="normal", material_projects=()):
         known = [v for v in (limits["context_window_tokens"], override) if v is not None]
         turns, sources = {}, {}
         group, previous, previous_event = 0, None, None
@@ -122,13 +131,13 @@ class RequestWindow:
                 group += 1
             previous_event = event
             turns[ref] = group
-            if project:
+            if project or material_projects:
                 sources[ref] = {"role": row["role"], "created_at": row["created_at"], "previous_at": previous}
             previous = row["created_at"]
         if project and trigger == "normal":
             sources["input"] = {"role": "user", "created_at": current_time, "previous_at": previous}
         return cls(min(known) if known else None, limits["max_output_tokens"],
-                   estimate(encode(schemas)) if schemas else 0, origins, turns, project, sources)
+                   estimate(encode(schemas)) if schemas else 0, origins, turns, project, sources, material_projects)
 
     def project_window(self, kept):
         placements, boundaries = [], {}
@@ -144,21 +153,44 @@ class RequestWindow:
             key = str(index)
             placements.append({"id": key, "kind": kind, "source_refs": list(self.origins.get(msg.id, ()))})
             boundaries[key] = {"before": index, "after": index}
-        try:
-            notes = self.project({"sources": {k: dict(v) for k, v in self.sources.items()}}, placements)
+        result, historical = defaultdict(list), {}
+
+        def add_notes(notes, provider=None):
             if not isinstance(notes, (list, tuple)):
                 raise ValueError("投影须返回标注列表")
-            result = defaultdict(list)
             for note in notes:
-                side = note["side"]
-                if side not in {"before", "after"} or not isinstance(note["entry_id"], str) or not note["entry_id"]:
-                    raise ValueError("标注须有位置与来源条目")
-                if not isinstance(note["text"], str):
-                    raise ValueError("标注正文无效")
-                if note["text"].strip():
-                    index = boundaries[note["target"]][side]
-                    text = block("annotation", note["text"], title=note["entry_id"])
-                    result[index, side].append((SystemMessage(content=text), note["entry_id"]))
+                target, side, body = note["target"], note["side"], note["text"]
+                if provider is not None and target not in historical:
+                    raise ValueError("材料只能标注可见历史")
+                index = boundaries[target][side]
+                title = provider.title if provider is not None else note["entry_id"]
+                if not isinstance(title, str) or not title or not isinstance(body, str):
+                    raise ValueError("标注须有来源条目及正文")
+                if body.strip():
+                    text = block("annotation", body, title=title)
+                    result[index, side].append((SystemMessage(content=text), title, provider.source if provider else None))
+
+        try:
+            if self.material_projects:
+                # 每次预算裁剪后重建可见历史。合并的工具调用和回执只占一个位置。
+                visible = {}
+                previous = None
+                for place in placements:
+                    refs = [ref for ref in place["source_refs"] if ref in self.turns]
+                    if not refs:
+                        continue
+                    historical[place["id"]] = {**place, "source_refs": refs}
+                    for ref in refs:
+                        if ref not in visible:
+                            visible[ref] = {**self.sources[ref], "previous_at": previous}
+                            previous = visible[ref]["created_at"]
+                if historical:
+                    for provider in self.material_projects:
+                        step = {"sources": {key: dict(value) for key, value in visible.items()}}
+                        places = [{**p, "source_refs": list(p["source_refs"])} for p in historical.values()]
+                        add_notes(provider.project(step, places), provider)
+            if self.project:
+                add_notes(self.project({"sources": {k: dict(v) for k, v in self.sources.items()}}, placements))
             return result
         except HostError:
             raise
@@ -201,12 +233,13 @@ class RequestWindow:
             total -= costs[oldest]
         while True:
             kept = [(i, msg) for i, msg in enumerate(messages) if groups.get(i) not in removed]
-            notes = self.project_window(kept) if self.project else {}
+            notes = self.project_window(kept) if self.project or self.material_projects else {}
             if self.delivery_note is not None:
-                anchor = next((i for i, msg in reversed(kept) if msg.id in self.delivery_ids), None)
+                # 发送记录属于整次回复，放在这轮剩下的第一条之前，避免隔开连发正文。
+                anchor = next((i for i, msg in kept if msg.id in self.delivery_ids), None)
                 if anchor is not None:
-                    notes.setdefault((anchor, "before"), []).append((self.delivery_note, "宿主发送记录"))
-            extra = sum(message_cost(note) for entries in notes.values() for note, _ in entries)
+                    notes.setdefault((anchor, "before"), []).append((self.delivery_note, "宿主发送记录", None))
+            extra = sum(message_cost(note) for entries in notes.values() for note, _, _ in entries)
             if budget is None or total + extra <= budget:
                 break
             oldest = next(removable, None)
@@ -222,16 +255,16 @@ class RequestWindow:
         for index, msg in kept:
             start = offset + len(output)
             before, after = (notes.get((index, side), ()) for side in ("before", "after"))
-            output.extend(note for note, _ in before)
+            output.extend(note for note, _, _ in before)
             annotation = self.quote_notes.get(msg.id)
             if annotation is not None:
                 note, _ = annotation
                 output.append(note)
-                before = [*before, (note, "消息引用")]
+                before = [*before, (note, "消息引用", None)]
             for target in self.quote_sources.get(msg.id, ()):
                 self.visible_targets.setdefault(target.id, target)
             output.append(msg)
-            output.extend(note for note, _ in after)
+            output.extend(note for note, _, _ in after)
             if index in groups:
                 count = len(output) + offset - start
                 if self.history_ranges and start == self.history_ranges[-1]["start"] + self.history_ranges[-1]["count"]:
@@ -239,8 +272,8 @@ class RequestWindow:
                 else:
                     self.history_ranges.append({"start": start, "count": count})
             if before or after:
-                notices[msg.id] = {side: [(note.content, title, "user" if isinstance(note, HumanMessage) else "system")
-                                          for note, title in items]
+                notices[msg.id] = {side: [(note.content, title, "user" if isinstance(note, HumanMessage) else "system", source)
+                                          for note, title, source in items]
                                    for side,items in (("before",before),("after",after))}
             refs.update(ref for ref in self.origins.get(msg.id, ()) if ref in self.turns)
         report = {"window_tokens": self.limit, "reserved_output_tokens": self.output,

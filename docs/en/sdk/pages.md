@@ -111,6 +111,7 @@ The `page_data` capability requires a frontend and Python backend. Register `reg
 | Request | Capability | Payload and behavior |
 | --- | --- | --- |
 | `harness:command` | `command` | Use the local command name in `command` and supply an `arguments` object. Include `session_id` and `message_id` as required by the scope. The host determines the plugin identity and validates the session and target. |
+| `harness:draft-insert` | `draft_insert` | Insert text from the current chat’s [image picker](#image-picker). |
 | `harness:draft` | `draft` | Include the current `session_id`. Read with `action: "get"` or set the draft body with `action: "set"` and `text`. |
 | `harness:turn-preview` | `turn_preview` | Pass `session_id, text` and optionally `reply_to_message_id, role_id, delivery`. Defaults to the current role and delivery mode. |
 | `harness:turn-policy` | Depends on the action | Pass `session_id, action`. The table below lists the actions. |
@@ -132,8 +133,11 @@ First [register the image library](chat.md#image-libraries) in the backend. Read
 
 | Request | Payload and result |
 | --- | --- |
+| `harness:draft-insert` | Pass `request_id`, the current `session_id` and a nonempty string `text`. On success, `data` contains only `{inserted: true}`. |
 | `harness:image-import` | Pass the current `session_id`, `filename`, and `file` (a `File` or `Blob`). Returns the import result. |
-| `harness:image-choose` | In the modal picker, supply `session_id, id, name` and optional `lore`. Both `id` and `lore` accept 1–80 ASCII letters, digits, underscores, or hyphens. The host fills in `owner`, returns the image reference, and switches back to chat. |
+| `harness:image-choose` | In the chat picker, supply `session_id, id, name` and optional `lore`. Both `id` and `lore` accept 1–80 ASCII letters, digits, underscores, or hyphens. The host fills in `owner`, returns the image reference, and switches back to chat. |
+
+A picker with `draft_insert` opens above the composer. The host accepts insertion only from the open `picker` in the current chat when the composer is editable. Other pages, mismatched sessions and invalid text receive `error`. Text replaces any selection, leaving the cursor after the insertion. The image and quote stay in place. The picker stays open until dismissed or the user sends the message. This capability exposes neither the draft text nor the selection. Other libraries keep the modal picker.
 
 Load thumbnails from `/native/plugins/{owner}/images/{id}/thumbnail`. The `draft_image` field contains a draft reference only if the image belongs to this provider.
 

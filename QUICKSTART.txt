@@ -1,4 +1,4 @@
-AIgirl v1.2.0 · Windows x64
+AIgirl v1.3.0 · Windows x64
 
 First installation
 
@@ -8,7 +8,11 @@ First installation
 
 Upgrading
 
-AIgirl 1.2.0 uses plugin API v2 and cannot run v1 plugins. Files in plugin directories stay in place. Settings and other key-value data in the old host database aren't imported automatically. Before disabling plugins in the old app, open 预设 (Presets) and use 导出 JSON (Export JSON) for each custom preset. The export excludes persistent variables. Save any values you need separately. Copy your custom skill text and note your transcription model and each companion's voice settings.
+Upgrading from 1.2.x
+Save drafts, quit completely and back up the data folder. Reopen AIgirl and update the app under 设置 → 关于与更新 (Settings → About and updates). Then install compatible updates under 插件 → 更新 (Plugins → Updates) and restart. Both versions use plugin API v2. You can leave your v2 plugins enabled. Presets 3.10.0 uses a token budget and ignores old message counts. Input costs may increase. Check 预览请求 (Preview request) in Presets.
+
+Upgrading from 1.1.x or earlier
+AIgirl 1.2.0 and later use plugin API v2 and cannot run v1 plugins. Files in plugin directories stay in place. Settings and other key-value data in the old host database aren't imported automatically. Before disabling plugins in the old app, open 预设 (Presets) and use 导出 JSON (Export JSON) for each custom preset. The export excludes persistent variables. Save any values you need separately. Copy your custom skill text and note your transcription model and each companion's voice settings.
 
 1. Save drafts, quit completely and back up the entire data folder and any external resources. See the path below.
 2. Reopen the old version and disable older plugins in 插件 → 已安装 (Plugins → Installed). Leave the built-in marketplace enabled. Quit and reopen AIgirl.

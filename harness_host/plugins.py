@@ -148,6 +148,8 @@ def _validate_registration_capabilities(manifest: Manifest, registry: Registrar)
         (tool_definitions, "tool_definitions", "登记工具标题、声明式定义或依赖须声明 tool_definitions 能力"),
         (interactive, "interactive_reply", "登记即时工具或逐泡转换须声明 interactive_reply 能力"),
         (material_sources, "material_sources", "公开材料来源须声明 material_sources 能力"),
+        (any(spec.history_projector is not None for spec in registry.contexts.values()), "material_projection",
+         "材料历史标注须声明 material_projection 能力"),
         (registry.transcribers, "transcription", "登记语音转写须声明 transcription 能力"),
         (registry.page_readers, "page_data", "只读页面数据须声明 page_data 并提供前端"),
     )

@@ -132,6 +132,8 @@ The [reply operation result](operations.md#status-and-cancellation) contains `us
 
 Here, `收到：你好` is the echo model's reply (“Received: Hello”). `created_at` is in UTC. For user messages it records receipt time. For assistant messages it records when each message was published. Older records may lack a timestamp. Media parts also include `media_id`. Only assistant messages awaiting a [display receipt](operations.md#desktop-receipts) return `needs_display_receipt: true`. A user photo can include a [first-request receipt](media.md#check-photo-delivery).
 
+The desktop compares adjacent local `created_at` values to place time labels. Adjacent assistant messages share an avatar only when they have the same nonempty `operation`. The rule also applies across time labels, media types and proactive replies. Each user send has its own avatar. Recompute the boundary when loading an earlier page.
+
 ## Quote a message
 
 ```json

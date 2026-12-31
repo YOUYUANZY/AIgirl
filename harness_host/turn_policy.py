@@ -154,6 +154,8 @@ def list_sources(active, session, role):
                 continue
             item = {"id": f"{owner}.{key}", "title": source.title, "position": source.position,
                     "preview": spec.preview, "readable": source.readable, "copyable": source.copyable}
+            if spec.history_projector is not None:
+                item["history_projection"] = True
             if guide := plugin.manifest.material_help.get(key):
                 item["help"] = guide
             sources.append(item)

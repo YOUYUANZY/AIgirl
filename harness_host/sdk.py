@@ -38,9 +38,9 @@ _dispatch = ContextVar("plugin_tool_dispatch", default=None)
 CAPABILITIES = frozenset({"tool", "page", "action", "event", "history", "plugin_storage", "python_worker",
                           "session_job", "event_turn", "tool_subturn", "dispatch_input", "model_use_status",
                           "media", "usage", "role", "model", "context", "transform", OPERATION_READ,
-                          "command", "placement", "draft", "tool_view", "tool_calls", "turn_preview",
+                          "command", "placement", "draft", "draft_insert", "tool_view", "tool_calls", "turn_preview",
                           "cancellation", "structured_logs", "operation_view", "model_use",
-                          "model_config", "model_connection_catalog", "turn_policy", "material_sources", "page_data",
+                          "model_config", "model_connection_catalog", "turn_policy", "material_sources", "material_projection", "page_data",
                           "page_download", "page_state", "interactive_reply", "transcription", "turn_policy_state", "context_window", "history_search",
                           "fact_source", "turn_facts", "window_projection", "tool_catalog", "tool_config", "tool_definitions", "message_quote", "image_library", "candidate_images"})
 IDENTIFIER = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*\Z")
@@ -129,6 +129,7 @@ class Provider:
     definition_mode: str = "factory"
     requires_tools: dict = field(default_factory=dict)
     produces_media: bool | None = None
+    history_projector: Callable | None = None
 
 
 @dataclass(frozen=True)
@@ -169,8 +170,11 @@ class MaterialUse:
     sources: frozenset[str] = frozenset()
     positions: frozenset[str] = frozenset()
     excluded_sources: frozenset[str] = frozenset()
+    history_projection: bool | None = None
 
     def __post_init__(self):
+        if self.history_projection is not None and type(self.history_projection) is not bool:
+            raise ValueError("历史标注选择须为布尔值或空")
         if not self.positions <= MATERIAL_POSITIONS or any(not isinstance(item, str)
                                                             for item in self.sources | self.excluded_sources):
             raise ValueError("编排材料选择无效")
@@ -506,7 +510,7 @@ class Registrar:
     def role(self, name, role):
         return self._register(self.roles, name, role)
 
-    def context(self, name, provider, *, when=None, source=None, event=False):
+    def context(self, name, provider, *, when=None, source=None, event=False, history_projector=None):
         """登记 name 的材料 provider，when 可声明选择条件及 preview=True，返回撤销函数。"""
         options = dict(when or {})
         preview = options.pop("preview", False)
@@ -514,7 +518,10 @@ class Registrar:
             raise ValueError("preview 须为布尔值")
         if source is not None and not isinstance(source, MaterialSource):
             raise ValueError("公开材料来源须使用 MaterialSource")
-        return self._extension("context", event, self.contexts, name, Provider(provider, Selection.parse(options), preview, source=source))
+        if history_projector is not None and (not callable(history_projector) or not preview or not source or not source.readable):
+            raise ValueError("历史标注工厂须可调用，且来源须公开、可读并支持预览")
+        spec = Provider(provider, Selection.parse(options), preview, source=source, history_projector=history_projector)
+        return self._extension("context", event, self.contexts, name, spec)
 
     def fact(self, key, *, version, title, schema, resolve, when=None, event=False):
         if type(version) is not int or version < 1 or not isinstance(title, str) or not title.strip() or not callable(resolve):

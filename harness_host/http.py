@@ -342,6 +342,7 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
             grants = {}
         extensions = host.plugins.extensions(grants)
         extensions["roles"] = host.interactive_roles(extensions["roles"], snapshot)
+        pacing = host.pacing.current
         return {"host_api": HOST_API_VERSION, "capabilities": sorted(CAPABILITIES), "fake": fake,
                 "market_url": "/native/plugins/market/assets/project/index.html" if "market" in host.plugins.active else None,
                 "app_version": distribution.version, "managed": bool(host.updates.session),
@@ -351,7 +352,7 @@ def create_app(data_root, model, *, max_steps, fake=False, model_ready=True, mod
                 "default_model": snapshot.options[default_id].name if default_id in snapshot.options else None,
                 "reply_poll_interval_ms": reply_poll_interval_ms, "reply_idle_poll_interval_ms": reply_idle_poll_interval_ms,
                 "photo_max_bytes": image_inputs.MAX_IMAGE_BYTES,
-                "split_chat_lines": host.pacing.current.split_lines,
+                "split_chat_lines": pacing.split_lines, "timeline_gap_minutes": pacing.timeline_gap_minutes,
                 "recording_max_bytes": RECORDING_MAX_BYTES, **extensions}
 
     @app.get("/native/settings/avatars")

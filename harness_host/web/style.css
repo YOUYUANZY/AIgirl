@@ -109,8 +109,20 @@ dialog::backdrop { background: var(--ui-scrim); }
 #new-session:hover { background: var(--ui-hover); }
 #new-session .icon { width: 16px; height: 16px; }
 .session-row { display: flex; align-items: center; border-radius: 12px; }
+#sidebar-toggle { position: relative; }
+#sidebar-toggle[data-unread]::after {
+  content: attr(data-unread); position: absolute; top: -1px; right: -2px;
+  min-width: 17px; padding: 0 4px; border-radius: 12px; line-height: 17px;
+  font-size: 11px; font-weight: 600; color: white; background: #c83548;
+}
+#unread-jump {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  margin-bottom: 6px; border-color: transparent; background: var(--ui-active); color: var(--ui-accent);
+}
+#unread-jump:hover { background: var(--ui-hover); }
+#unread-jump span { font-size: 12px; }
 .session-row [data-unread]::after, #switch-session[data-unread]::after {
-  content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ui-accent);
+  content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: #ef4657;
 }
 .session-row:has([aria-pressed=true]) { background: var(--ui-active); }
 #sessions button[aria-pressed] { min-width: 0; flex: 1; }
@@ -160,11 +172,9 @@ dialog::backdrop { background: var(--ui-scrim); }
 }
 .message[data-role="user"] { margin-left: auto; margin-right: 45px; justify-items: end; }
 .message[data-role="user"] > .avatar { left: calc(100% + 11px); right: auto; color: var(--ui-on-fill); background: var(--ui-fill); }
-.message[data-role="user"] + .message[data-role="user"],
-.message[data-role="assistant"] + .message[data-role="assistant"] {
-  margin-top: -15px;
-  > .avatar { display: none; }
-}
+.message.same-reply > .avatar { display: none; }
+.message + .message.same-reply { margin-top: -15px; }
+.timeline time:has(+ .same-reply) { margin-block: -15px 8px; }
 .bubble {
   width: fit-content; max-width: 100%; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap;
   border-radius: 14px; border: 1px solid var(--ui-edge); padding: 8px 15px; line-height: 1.6; font-size: 16px;
@@ -272,7 +282,7 @@ dialog::backdrop { background: var(--ui-scrim); }
 .compose-line:has(#record:not(.icon-only)) { flex-wrap: wrap; }
 .compose-line:has(#record:not(.icon-only)) .media-tools { flex-basis: 100%; }
 .compose-line > textarea {
-  flex: 1; min-height: 32px; max-height: 16dvh; resize: none; background: transparent; border: 0;
+  flex: 1; height: var(--draft-height, auto); min-height: 32px; max-height: 16dvh; resize: none; background: transparent; border: 0;
   outline: none; padding: 4px 8px; line-height: 24px; border-radius: 0;
 }
 .compose-line .expand-trigger {
@@ -520,6 +530,14 @@ dialog::backdrop { background: var(--ui-scrim); }
 
 #image-dialog { width: min(46rem,90vw); max-height: 90vh; padding: 12px; }
 #image-frame iframe { border:0; width:100%; height:min(68vh,630px); }
+#image-dialog:popover-open {
+  display: block; position: fixed; margin: 0; padding: 0; overflow: hidden;
+  width: min(480px, 100vw - 24px); height: min(410px, 100dvh - var(--picker-bottom) - 10px);
+  inset: auto auto var(--picker-bottom) min(var(--picker-left), 100vw - min(480px, 100vw - 24px) - 12px);
+}
+#image-dialog:popover-open::backdrop { background: transparent; }
+#image-dialog:popover-open #image-frame, #image-dialog:popover-open iframe { height: 100%; display: block; }
+#image-dialog:popover-open #close-image-dialog { position: absolute; top: 10px; right: 12px; z-index: 1; }
 .image-thumb { width:64px; height:64px; object-fit:contain; }
 .message img.image-thumb { max-height:64px; }
 

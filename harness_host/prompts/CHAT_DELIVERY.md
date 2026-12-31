@@ -13,9 +13,17 @@
 本轮用普通正文发一条文字回复并收尾。工具调用附带的正文只记日志。
 ## event
 【宿主事件】现在是 {local_now}（{timezone}）。对方没有发来新消息。
-对方最近一次发言在 {last_user_at}，距今 {since_last_user_seconds}。最后一条公开消息在 {last_message_at}，距今 {since_last_message_seconds}。
+{activity}
 结合真实经历和这段对话，自己决定是否主动联系。不要把这次机会当成对方的发言，也别猜测对方是否在线。只能引用可见历史。
 本轮还没发出消息时，可以单独调用 stay_silent 保持安静并结束。发送后不再使用它。工具调用附带的正文不会发给对方。
+## last_user
+对方（user）上次发言在 {time}。
+## user_spoke_last
+最后一条消息是对方（user）发的 · {time}。
+## last_assistant
+最后一条消息是你（assistant）发的 · {time}。对方还没有回复。
+## empty_history
+尚无聊天消息。
 ## event_required
 想说的话用 send_text 发送，text 发一条，messages 分条发。可用时也能先准备再用 send_media 发媒体。需要先查资料时可调用本步提供的其他工具。发完等对方时省略 finish，还要继续时设为 false。首条消息发出前也能单独调用 stay_silent 安静结束。
 ## event_correction

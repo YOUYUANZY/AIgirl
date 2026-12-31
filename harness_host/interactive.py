@@ -166,7 +166,7 @@ class ReplyPacing:
         self.changed = self.slot.changed
         self.input_due = 0.
         self.latest = None
-        self.sent_at = 0.
+        self.last_bubble_at = 0.
         self.sent_for = None
         self.cancelled = False
 
@@ -179,7 +179,7 @@ class ReplyPacing:
         if self.cancelled:
             return 0.
         if self.sent_for is not None and self.sent_for == self.latest:
-            return self.sent_at + self.settings.continue_wait_ms / 1000
+            return self.last_bubble_at + self.settings.continue_wait_ms / 1000
         return self.input_due
 
     def when_ready(self, deadline, action):
@@ -189,16 +189,25 @@ class ReplyPacing:
                 self.slot.acquire_when(lambda: 0. if self.cancelled else deadline())
             return action()
 
-    def before_text(self, text, seen, *, between_items=False):
-        if self.sent_for != seen:
-            return
-        delay = self.settings.continue_wait_ms / 1000 if between_items else 0.
-        if self.settings.simulate_typing:
-            count = sum(not match.isspace() for match in regex.findall(r"\X", text))
-            typing = min(count / self.settings.characters_per_second, self.settings.max_typing_ms / 1000)
-            delay = max(delay, typing)
-        if delay:
-            self.when_ready(lambda: self.sent_at + delay if self.latest == seen else 0., lambda: None)
+    def typing_seconds(self, text: str) -> float:
+        count = sum(not match.isspace() for match in regex.findall(r"\X", text))
+        return min(count / self.settings.characters_per_second, self.settings.max_typing_ms / 1000)
+
+    def before_text(self, text: str, seen: int, *, between_items: bool) -> float:
+        """首泡决定本条的发布时间，返回同条余下气泡占用的展示时长。"""
+        first = text
+        tail = 0.
+        if self.settings.simulate_typing and self.settings.split_lines:
+            lines = (line for line in regex.split(r"[\r\n]+", text) if line.strip())
+            first = next(lines)
+            tail = sum(self.typing_seconds(line) for line in lines)
+        if self.sent_for == seen:
+            delay = self.settings.continue_wait_ms / 1000 if between_items else 0.
+            if self.settings.simulate_typing:
+                delay = max(delay, self.typing_seconds(first))
+            if delay:
+                self.when_ready(lambda: self.last_bubble_at + delay if self.latest == seen else 0., lambda: None)
+        return tail
 
 
 class InteractiveReplies:
@@ -362,7 +371,7 @@ class InteractiveReplies:
         started = monotonic()
         turn = None
         host.event(identifier, "host", "operation_started", {"path": operation.path, ("job_operation_id" if event else "start_message_id"): row["start_id"],
-                   "chat_pacing": timing.settings.model_dump(exclude={"split_lines"})})
+                   "chat_pacing": timing.settings.model_dump(exclude={"timeline_gap_minutes"})})
         try:
             host._check_cancel(identifier)
             if config is None:
@@ -895,17 +904,15 @@ class ReplyRun:
         return PartDraft("text", content)
 
     def publish_bubble(self, original, part, *, call=None, final=True, source=None, reply_to=None, position=None):
+        tail = 0.
         if part.kind == "text":
-            if position:
-                self.timing.before_text(part.content, self.seen, between_items=True)
-            else:
-                self.timing.before_text(part.content, self.seen)
+            tail = self.timing.before_text(part.content, self.seen, between_items=bool(position))
         receipt, ordinal = self.store.publish(self.operation.id, self.seen, original, part, self.duration(),
                                               call=call, final=final, source=source, reply_to=reply_to, position=position)
         if ordinal is not None:
             if self.event:
-                self.host.event_turns.published(self.operation.session, receipt["message_id"], not self.timing.sent_at)
-            self.timing.sent_at = monotonic()
+                self.host.event_turns.published(self.operation.session, receipt["message_id"], self.timing.sent_for is None)
+            self.timing.last_bubble_at = monotonic() + tail
             self.timing.sent_for = self.seen
             self.host.publish_notice(self.operation, receipt["message_id"], "assistant", ordinal, self.operation.id,
                                      turn=self.prepared.turn, diagnostics={"input_ordinal": None if self.event else self.seen,

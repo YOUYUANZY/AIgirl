@@ -370,7 +370,7 @@ class ReplyStore:
                 if report["skipped"]:
                     text += "（" + "、".join(f"{reason} × {n}" for reason, n in report["skipped"].items()) + "）"
                 facts.append(text)
-            return "宿主发送记录：" + "，".join(facts) + "。"
+            return "你（assistant）上次回复的发送记录：" + "，".join(facts) + "。"
 
     def history_sends(self, session, upper):
         """读取最近一次公开回复中，有发布凭据与模型参数的发送动作。"""

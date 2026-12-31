@@ -19,6 +19,7 @@ const CHECK_ICON: usize = 0x414967;
 const OPEN: usize = 0x4910;
 const PAUSE: usize = 0x4911;
 const QUIT: usize = 0x4912;
+const VIEW_UNREAD: usize = 0x4913;
 
 struct Desktop {
     window: WebviewWindow,
@@ -30,7 +31,9 @@ struct Desktop {
     installed: Cell<bool>,
     closing: Cell<bool>,
     hiding: Cell<bool>,
-    target: RefCell<Option<Value>>,
+    unread: RefCell<Vec<Value>>,
+    unread_icon: Cell<HICON>,
+    balloon_target: RefCell<Option<Value>>,
 }
 
 thread_local! {
@@ -65,7 +68,9 @@ pub fn attach(window: WebviewWindow, data: &Path, url: &str) {
             installed: Cell::new(false),
             closing: Cell::new(false),
             hiding: Cell::new(false),
-            target: RefCell::new(None),
+            unread: RefCell::new(Vec::new()),
+            unread_icon: Cell::new(null_mut()),
+            balloon_target: RefCell::new(None),
         });
     });
 }
@@ -92,7 +97,7 @@ fn listen_for_activation(window: &WebviewWindow, data: &Path) {
     let app = window.app_handle().clone();
     std::thread::spawn(move || unsafe {
         while WaitForSingleObject(signal as HANDLE, INFINITE) == WAIT_OBJECT_0 {
-            if app.run_on_main_thread(|| desktop(|d| d.show(false))).is_err() {
+            if app.run_on_main_thread(|| desktop(|d| d.show(None))).is_err() {
                 break;
             }
         }
@@ -108,15 +113,14 @@ impl Desktop {
         ));
     }
 
-    fn show(&self, locate: bool) {
+    fn show(&self, target: Option<Value>) {
         if self.closing.get() { return }
         self.hiding.set(false);
         unsafe { KillTimer(self.hwnd, CHECK_ICON); }
         let _ = self.window.show();
         let _ = self.window.unminimize();
         let _ = self.window.set_focus();
-        let next = if locate { self.target.borrow().clone() } else { None };
-        self.event("open", next.unwrap_or(Value::Null));
+        self.event("open", target.unwrap_or(Value::Null));
     }
 
     fn remove(&self) {
@@ -124,13 +128,20 @@ impl Desktop {
             let icon = self.icon();
             unsafe { Shell_NotifyIconW(NIM_DELETE, &icon); }
         }
+        self.release_unread_icon();
+    }
+
+    fn release_unread_icon(&self) {
+        // 只回收自行生成的图标，窗口和系统提供的 HICON 由各自的所有者管理。
+        let handle = self.unread_icon.replace(null_mut());
+        if !handle.is_null() { unsafe { DestroyIcon(handle); } }
     }
 
     fn fail(&self, message: &str) {
         if self.closing.get() { return }
         self.remove();
         self.resident.set(false);
-        self.show(false);
+        self.show(None);
         let _ = self.window.set_title(&format!("AIgirl · {message}"));
         self.event("error", message.into());
     }
@@ -144,38 +155,91 @@ impl Desktop {
         }
     }
 
+    fn create_unread_icon(&self) -> HICON {
+        let Some(image) = self.window.app_handle().default_window_icon() else { return null_mut() };
+        let (width, height) = (image.width() as usize, image.height() as usize);
+        let radius = width.min(height) as f32 / 4.;
+        let mut bgra = image.rgba().to_vec();
+        // CreateIcon 的单色透明掩码按 16 位对齐，色彩图按 BGRA 排列。
+        let stride = width.div_ceil(16) * 2;
+        let mut mask = vec![0u8; stride * height];
+        for (index, pixel) in bgra.chunks_exact_mut(4).enumerate() {
+            let (x, y) = (index % width, index / width);
+            let dx = (width - x) as f32 - 0.5 - radius;
+            let dy = y as f32 + 0.5 - radius;
+            let distance = dx.hypot(dy);
+            if distance <= radius * 0.77 {
+                pixel.copy_from_slice(&[57, 51, 246, 255]);
+            } else if distance <= radius {
+                pixel.fill(255);
+            } else {
+                pixel.swap(0, 2);
+                if pixel[3] == 0 { mask[y * stride + x / 8] |= 0x80 >> (x % 8); }
+            }
+        }
+        unsafe { CreateIcon(null_mut(), width as i32, height as i32, 1, 32, mask.as_ptr(), bgra.as_ptr()) }
+    }
+
+    fn update_indicators(&self) -> bool {
+        let count = self.unread.borrow().len();
+        let title = if count > 0 {
+            format!("AIgirl Harness（{count} 位伴侣有新消息）")
+        } else {
+            "AIgirl Harness".to_owned()
+        };
+        let _ = self.window.set_title(&title);
+        if !self.resident.get() && count == 0 {
+            self.remove();
+            return false;
+        }
+        self.ensure_icon()
+    }
+
     fn ensure_icon(&self) -> bool {
         let mut icon = self.icon();
         icon.uFlags = NIF_TIP;
-        let tip = if self.paused.get() { "AIgirl · 主动会话已暂停" } else { "AIgirl" };
+        let count = self.unread.borrow().len();
+        let mut tip = "AIgirl".to_owned();
+        if count > 0 { tip.push_str(&format!(" · {count} 位伴侣有新消息")); }
+        if self.paused.get() { tip.push_str(" · 主动会话已暂停"); }
         for (slot, unit) in icon.szTip.iter_mut().zip(tip.encode_utf16()) { *slot = unit; }
+        // 后台定时检查只更新提示，红点变化或 Explorer 重启时才传图标。
+        let has_badge = !self.unread_icon.get().is_null();
+        let changed = (count > 0) != has_badge;
         unsafe {
-            if self.installed.get() && Shell_NotifyIconW(NIM_MODIFY, &icon) != 0 {
+            if self.installed.get() && !changed && Shell_NotifyIconW(NIM_MODIFY, &icon) != 0 {
                 return true;
+            }
+            if count > 0 && !has_badge {
+                self.unread_icon.set(self.create_unread_icon());
             }
             icon.uFlags |= NIF_MESSAGE | NIF_ICON;
             icon.uCallbackMessage = CALLBACK;
-            icon.hIcon = SendMessageW(self.hwnd, WM_GETICON, ICON_SMALL as usize, 0) as HICON;
+            if count > 0 { icon.hIcon = self.unread_icon.get(); }
+            if icon.hIcon.is_null() {
+                icon.hIcon = SendMessageW(self.hwnd, WM_GETICON, ICON_SMALL as usize, 0) as HICON;
+            }
             if icon.hIcon.is_null() { icon.hIcon = LoadIconW(null_mut(), IDI_APPLICATION); }
-            if Shell_NotifyIconW(NIM_ADD, &icon) == 0 {
+            let updated = changed && self.installed.get() && Shell_NotifyIconW(NIM_MODIFY, &icon) != 0;
+            if !updated && Shell_NotifyIconW(NIM_ADD, &icon) == 0 {
                 self.fail("托盘不可用，关闭窗口将退出");
                 return false;
             }
         }
+        if count == 0 { self.release_unread_icon(); }
         self.installed.set(true);
         true
     }
 
     fn notify(&self, target: Value) {
         self.event("message", target.clone());
-        if target["first"] != true { return }
-        if !self.ensure_icon() { return }
+        if !self.update_indicators() || target["first"] != true { return }
         let mut icon = self.icon();
         icon.uFlags = NIF_INFO;
         icon.dwInfoFlags = NIIF_NOSOUND;
         for (slot, unit) in icon.szInfo.iter_mut().zip("AIgirl 有新消息".encode_utf16()) { *slot = unit; }
         if unsafe { Shell_NotifyIconW(NIM_MODIFY, &icon) } != 0 {
-            *self.target.borrow_mut() = Some(target);
+            *self.balloon_target.borrow_mut() = Some(target);
         } else {
             self.event("error", "新消息已保存，系统通知发送失败".into());
         }
@@ -197,6 +261,9 @@ impl Desktop {
             if menu.is_null() { self.fail("托盘菜单不可用，关闭窗口将退出"); return }
             GetCursorPos(&mut point);
             AppendMenuW(menu, MF_STRING, OPEN, w!("打开 AIgirl"));
+            if !self.unread.borrow().is_empty() {
+                AppendMenuW(menu, MF_STRING, VIEW_UNREAD, w!("查看新消息"));
+            }
             AppendMenuW(menu, MF_STRING, PAUSE, label);
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             AppendMenuW(menu, MF_STRING, QUIT, w!("彻底退出"));
@@ -209,7 +276,11 @@ impl Desktop {
 
     fn menu_command(&self, selected: usize) {
         match selected {
-            OPEN => self.show(false),
+            OPEN => self.show(None),
+            VIEW_UNREAD => {
+                let target = self.unread.borrow().last().cloned();
+                self.show(target);
+            }
             PAUSE => {
                 let cmd: &[u8] = if self.paused.get() { b"resume\n" } else { b"pause\n" };
                 if !self.window.state::<Backend>().command(cmd) {
@@ -225,20 +296,25 @@ impl Desktop {
 pub fn receive(data: Value) {
     desktop(|d| {
         if d.closing.get() { return }
+        if let Some(unread) = data["unread"].as_array() {
+            // 宿主按每位伴侣最新未读的发布时间升序排列。
+            d.unread.borrow_mut().clone_from(unread);
+            let mut balloon = d.balloon_target.borrow_mut();
+            if balloon.as_ref().is_some_and(|target|
+                !unread.iter().any(|item| item["session_id"] == target["session_id"])) {
+                *balloon = None;
+            }
+        }
         if let (Some(resident), Some(paused)) = (data["resident"].as_bool(), data["paused"].as_bool()) {
             d.paused.set(paused);
             d.resident.set(resident);
-            if resident {
-                d.ensure_icon();
-            } else {
-                if unsafe { IsWindowVisible(d.hwnd) } == 0 { d.show(false); }
-                d.remove();
-            }
+            if !resident && unsafe { IsWindowVisible(d.hwnd) } == 0 { d.show(None); }
+            d.update_indicators();
             d.event("settings", data);
         } else if data["session_id"].is_string() && data["message_id"].is_string() {
             d.notify(data);
         } else if data["error"].is_string() {
-            d.show(false);
+            d.show(None);
             d.event("error", data["error"].clone());
         }
     })
@@ -277,8 +353,11 @@ pub fn hide_on_close() -> bool {
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
     desktop(|d| match msg {
         CALLBACK if wp == 1 => match lp as u32 {
-            WM_LBUTTONUP => d.show(false),
-            NIN_BALLOONUSERCLICK => d.show(true),
+            WM_LBUTTONUP => d.show(None),
+            NIN_BALLOONUSERCLICK => {
+                let target = d.balloon_target.borrow().clone();
+                d.show(target);
+            }
             WM_RBUTTONUP => d.menu(),
             _ => {}
         },

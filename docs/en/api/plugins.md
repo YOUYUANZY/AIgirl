@@ -107,6 +107,12 @@ The host validates the target and arguments before running the handler. A 200 re
 
 **`POST /native/sessions/{session}/actions/{name}`** runs a registered message action. Send `message_id`. Success returns `operation_id` and `result`. Replaying the same completed operation retrieves its original result. A missing session, message, or action returns 404.
 
+### Clock settings
+
+`GET /native/plugins/real_time/page-data` returns `revision`, `settings`, `defaults` and the preview fields `sample`, `required`, `separators`, `current` and `history`. Save with `POST /native/commands/real_time.configure` and pass `arguments` containing that `revision` and the full `settings` object. It applies to all companions. Use booleans for `current_enabled`, `history_enabled` and `tool_enabled`, a nonnegative integer for `minimum_gap_minutes` and the [documented formats](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/docs/en/plugins/real_time.md) for `current_format` and `history_format`.
+
+A 200 response contains the new revision and settings in `result`. Keep the draft and reload on 409 `real_time_conflict`. Check the fields and formats on 422 `real_time_invalid`.
+
 ## Background jobs
 
 A `session_job` belongs to the companion bound by the host. Its operation target uses the format `job/{plugin}.{job}`. Check [operation details](operations.md#operation-list-and-details) for results and usage. Use the [stop endpoint](operations.md#status-and-cancellation) to request cancellation. Read the operation record to confirm the final state.

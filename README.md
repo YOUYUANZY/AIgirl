@@ -21,7 +21,9 @@
 
 ## 快速开始
 
-**从旧版升级前，请先导出自定义内容。** 1.2.0 使用插件 API v2，旧版保存在宿主数据库里的插件设置不会自动导入。
+**从 1.2.x 升级**　保存草稿，完全退出并备份数据目录。重新打开后，先在「设置 → 关于与更新」升级应用，再到「插件 → 更新」安装兼容版本，退出并重开。沿用插件 API v2，无需批量停用插件。
+
+**从 1.1.x 或更早版本升级**　请先导出自定义内容。旧版保存在宿主数据库里的插件设置不会自动导入。
 
 - 停用旧插件前，在「预设」页逐个选中自定义预设，点「导出 JSON」。持久变量不会随 JSON 导出，需要的值请另存。另存自定义技能文本，记下语音设置。
 - 彻底退出后[备份整个数据目录并按顺序升级](docs/install.md#从旧版升级)。升级后重新导入并选择预设，恢复技能和变量，重新配置语音。
@@ -63,8 +65,8 @@ $python = (Resolve-Path ./runtime/dev/Scripts/python.exe).Path
 | 想试试什么 | 推荐插件 |
 | --- | --- |
 | 在一长串消息里找到那句原话，再引用它 | [查聊天记录](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/chat_history/README.md) · [引用回复](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/quote_reply/README.md) |
-| 写日记，让对话里有日期和时间间隔 | [记忆](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/memory/README.md) · [现实时间](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/real_time/README.md) |
-| 整理表情包，给不同伴侣启用各自的技能 | [表情](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/stickers/README.md) · [技能](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/skills/README.md) |
+| 写日记、给聊天记录标时间、让伴侣查时间 | [记忆](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/memory/README.md) · [现实时间](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/real_time/README.md) |
+| 发 emoji、整理表情包，给不同伴侣选择技能 | [表情](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/stickers/README.md) · [技能](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/skills/README.md) |
 | 聊天和记忆整理分开选模型，查看可用工具 | [模型管理](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/model_manager/README.md) · [工具管理](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/tool_manager/README.md) |
 
 想知道一次回复调用了几次模型、花了多少钱，可以在「发现」中添加[运行日志](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/logs/README.md)和[费用](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/usage/README.md)。
@@ -78,6 +80,8 @@ $python = (Resolve-Path ./runtime/dev/Scripts/python.exe).Path
 安装[主动会话](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/proactive/README.md)后，可以让伴侣偶尔主动找你，也可以只在约好的时间联系，比如「半小时后来找我」。两项默认都关闭。选择一位使用即时聊天模型的伴侣，在「插件 → 主动会话」找到想用的那一项，点「预览并开启」，核对模型、工具、每日上限和接收数据的服务。
 
 授权会同时开启关窗留在托盘。到点后模型可能选择不发消息，仍可能计费。电脑休眠、应用退出或免打扰都可能让你错过约定，重要提醒请另设闹钟。右键点托盘图标可暂停所有伴侣的主动会话，普通聊天照常使用。
+
+错过 Windows 提示后，托盘红点和侧栏角标会保留到你查看消息。右键托盘或打开侧栏，点「查看新消息」就能跳到最新一条。角标数字表示有几位伴侣发来了未读消息。
 
 ## 模型支持
 

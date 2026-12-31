@@ -89,6 +89,8 @@
 
 两个接口都只列出运行中且符合查询条件的公开来源。`turn-catalog` 的 `materials` 与 `material-sources` 的数组项都含 `id`、`title`、`position`、`preview`、`readable`、`copyable`。运行包提供来源说明时，另有 `help`，含 `description` 和可选的 `usage`、`example`，均为公开纯文本。未提供时省略 `help`。
 
+支持历史标注的来源另有 `history_projection: true`。时间等标注随已选来源进入 `messages`，保留 `source`，不占用 `materials` 的正文条目。无效标注返回 422 `turn_projection_invalid`。
+
 目录只读取描述，不执行材料回调。`turn-catalog` 省略伴侣时可查通用结构，模型参数未知时 `generation` 为 `null`。指定的会话不存在返回 404，UUID 格式错误返回 422。
 
 ### 单独预览一种材料
@@ -103,13 +105,13 @@
     "option": "draft",
     "draft": {
       "name": "单独预览现实时间",
-      "blocks": [{"kind": "source", "source": "real_time.local_time"}, {"kind": "input"}]
+      "blocks": [{"kind": "history"}, {"kind": "source", "source": "real_time.local_time"}, {"kind": "input"}]
     }
   }
 }
 ```
 
-在 200 响应的 `materials` 中按 `source` 筛选原文。`preview=false` 的来源标为 `pending`，`readable=false` 的来源不返回正文。即使允许预览，也可能没有匹配项，例如首次聊天或距上一条消息还不到默认的 10 分钟。要核对最终位置和标签，请用完整草稿预览并查看 `messages`。
+在 200 响应的 `materials` 中按 `source` 筛选原文。`preview=false` 的来源标为 `pending`，`readable=false` 的来源不返回正文。首次聊天、跨日或相隔至少 10 分钟时，默认会看到当前时间。连续聊天时 `materials` 中可能没有该来源，历史标注仍在 `messages` 中。要核对最终位置和标签，请用完整草稿预览并查看 `messages`。
 
 ## 工具配置
 

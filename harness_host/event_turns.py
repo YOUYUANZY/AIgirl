@@ -222,7 +222,8 @@ class EventTurns:
             unread = db.execute("""SELECT session AS session_id, id AS message_id FROM messages WHERE ordinal IN (
                 SELECT max(m.ordinal) FROM messages m JOIN operations o ON m.operation=o.id AND o.path='event_reply'
                 LEFT JOIN event_controls c ON c.kind='read' AND c.session=m.session
-                WHERE m.ordinal>coalesce(CAST(c.value AS INTEGER),0) GROUP BY m.session)""")
+                WHERE m.ordinal>coalesce(CAST(c.value AS INTEGER),0) GROUP BY m.session)
+                ORDER BY ordinal""")
             return {**settings(db), "unread": [dict(item) for item in unread]}
 
     def mark_read(self, session, message):

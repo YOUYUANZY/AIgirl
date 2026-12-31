@@ -142,8 +142,9 @@ function navigate(view, title, nav) {
   if (view === "settings") byId("settings-feedback").append(feedbackBar);
   if (view !== "chat") recording.discard();
   if (byId("history-location").open) byId("history-location").close();
-  if (byId("image-dialog").open) byId("image-dialog").close();
+  closeImages();
   state.view = view;
+  clearTimeout(state.chat?.bubbleTimer);
   state.chat = null;
   byId("message-receipt")?.remove();
   state.frame = null;
@@ -206,8 +207,11 @@ async function refreshSessions(preferred) {
   list.replaceChildren();
   for (const session of state.sessions) {
     const item = createButton(session.name, async () => {
+      const target = tray.target(session.id);
       closePanels();
-      if (await refreshSessions(session.id) && state.view !== "page") await chat();
+      if (await refreshSessions(session.id) && (target || state.view !== "page")) {
+        await chat(state.session === session.id ? target : undefined);
+      }
     });
     item.setAttribute("aria-pressed", String(state.session === session.id));
     item.dataset.session = session.id;
@@ -233,6 +237,11 @@ async function refreshSessions(preferred) {
   pickers.replaceChildren();
   if (first) {
     const button = createButton("", () => openImages(first));
+    if (first.requires.includes("draft_insert")) {
+      // 让浏览器把按钮视为面板的触发器，开合由 openImages 统一处理。
+      button.popoverTargetElement = byId("image-dialog");
+      button.onclick = event => event.preventDefault();
+    }
     button.title = first.title;
     button.setAttribute("aria-label", first.title);
     button.className = "icon-only smile";
@@ -248,9 +257,10 @@ async function refreshSessions(preferred) {
 function selectSession(session) {
   if (session === state.session) return;
   recording.discard();
+  clearTimeout(state.chat?.bubbleTimer);
   state.chat = null;
   if (byId("history-location").open) byId("history-location").close();
-  if (byId("image-dialog").open) byId("image-dialog").close();
+  closeImages();
   state.session = session;
   appearance.show();
   state.selectedMessage = null;
@@ -274,8 +284,8 @@ function resizeDraft() {
   if (!input.offsetWidth || input.closest("dialog")) return;
   const timeline = byId("timeline");
   const follow = nearLatest();
-  input.style.height = "auto";
-  input.style.height = input.scrollHeight + "px";
+  input.style.removeProperty("--draft-height");
+  input.style.setProperty("--draft-height", input.scrollHeight + "px");
   if (follow) timeline.scrollTop = timeline.scrollHeight;
 }
 
@@ -475,15 +485,30 @@ function showPart(part, message) {
 }
 
 function messageParts(message) {
-  return message.parts.flatMap(part => {
+  const parts = message.parts.flatMap(part => {
     if (!state.extensions.split_chat_lines || message.role !== "assistant" || part.kind !== "text") return [showPart(part, message)];
     return part.content.split(/\r\n|[\r\n]/).filter(line => line.trim()).map(line => createElement("div", line, "bubble text-line"));
   });
+  if (message.event_turn && parts.length) parts.at(-1).setAttribute("data-event-end", "");
+  return parts;
 }
 
 function messageAvatar(role) {
   return role === "user" ? avatars.icon("user", "我") :
     avatars.icon(state.session, initial(byId("view-title").textContent));
+}
+
+function messageRow(message) {
+  const row = createElement("article", undefined, "message");
+  row.dataset.role = message.role;
+  if (message.role === "assistant" && message.operation) row.dataset.reply = message.operation;
+  row.append(messageAvatar(message.role));
+  return row;
+}
+
+function groupMessage(row) {
+  const reply = row.dataset.reply;
+  row.classList.toggle("same-reply", Boolean(reply && row.previousElementSibling?.dataset.reply === reply));
 }
 
 function quoteExcerpt(quote) {
@@ -560,14 +585,13 @@ async function locateMessage(chat, target, knownMessage) {
   const fragment = document.createDocumentFragment();
   let selected;
   for (const item of [...before.items, message, ...after.items]) {
-    const row = createElement("article", undefined, "message");
+    const row = messageRow(item);
     row.id = "neighbor-" + item.id;
-    row.dataset.role = item.role;
-    row.append(messageAvatar(item.role));
     row.append(createElement("strong", item.id === target ? "定位的原消息" : (item.role === "user" ? "我" : "伴侣")));
     row.append(...messageParts(item));
     if (item.id === target) selected = row;
     fragment.append(row);
+    groupMessage(row);
   }
   content.replaceChildren(fragment);
   if (!dialog.open) dialog.showModal();
@@ -582,19 +606,12 @@ function quoteLink(target) {
   return link;
 }
 
-function messageCard(message) {
-  const article = createElement("article", undefined, "message");
+function messageCard(message, parts) {
+  const article = messageRow(message);
   article.id = "message-" + message.id;
-  article.dataset.role = message.role;
-  if (message.created_at) {
-    const date = new Date(message.created_at);
-    if (Number.isFinite(date.valueOf())) {
-      article.dataset.day = date.toDateString();
-      article.dataset.time = date.toLocaleString("zh-CN", {dateStyle: "medium", timeStyle: "short"});
-    }
-  }
+  if (message.created_at) article.dataset.createdAt = message.created_at;
   article.setAttribute("aria-label", message.role === "user" ? "我" : "伴侣");
-  article.append(messageAvatar(message.role), ...messageParts(message));
+  article.append(...parts);
   if (message.reply_to) article.append(quoteLink(message.reply_to));
   const actions = createElement("dialog", undefined, "message-actions");
   const images = message.parts.filter(part => part.kind === "image" && part.media_id);
@@ -706,16 +723,71 @@ function drawPending(item) {
   if (atBottom) timeline.scrollTop = timeline.scrollHeight;
 }
 
-function dateLabel(article) {
-  if (!article?.dataset.day) return;
-  const previous = article.previousElementSibling;
-  if (previous?.matches("time")) previous.remove();
-  if (article.previousElementSibling?.dataset.day !== article.dataset.day) {
-    article.before(createElement("time", article.dataset.time));
+function layoutMessage(article) {
+  groupMessage(article);
+  const date = new Date(article.dataset.createdAt);
+  if (!Number.isFinite(date.valueOf())) return;
+  const previous = new Date(article.previousElementSibling?.dataset.createdAt);
+  const newDay = date.toDateString() !== previous.toDateString();
+  if (!newDay && date - previous < state.extensions.timeline_gap_minutes * 60000) return;
+  const label = newDay ? date.toLocaleString("zh-CN", {dateStyle: "medium", timeStyle: "short"}) :
+    date.toLocaleTimeString("zh-CN", {hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
+  const time = createElement("time", label);
+  time.dateTime = date.toISOString();
+  article.before(time);
+}
+
+// 进入设置会重建聊天视图。每个会话只保留最近一次回复开始时的打字设置。
+const replyPacing = new Map();
+function rememberPacing(session, operation, settings) {
+  if (operation && replyPacing.get(session)?.operation !== operation) {
+    replyPacing.set(session, {operation, settings});
   }
 }
 
-function insertMessages(chat, messages, { earlier = false } = {}) {
+function bubbleDelay(line, settings) {
+  let count = 0;
+  for (const {segment} of graphemes.segment(line)) if (segment.trim()) count++;
+  return Math.min(1000 * count / settings.characters_per_second, settings.max_typing_ms);
+}
+
+// 一次轮询可能收到多条消息。只补足距上一泡还差的时间，轮询和发送不等计时器。
+function displayBubbles(chat, flush = false) {
+  if (state.chat !== chat || !chat.bubbles.length) return;
+  clearTimeout(chat.bubbleTimer);
+  chat.bubbleTimer = null;
+  const follow = nearLatest();
+  while (chat.bubbles.length) {
+    const remaining = chat.bubbles[0].delay - (performance.now() - chat.lastBubbleAt);
+    if (!flush && remaining > 0) {
+      chat.bubbleTimer = setTimeout(() => displayBubbles(chat), Math.ceil(remaining));
+      break;
+    }
+    chat.bubbles.shift().show();
+    chat.lastBubbleAt = performance.now();
+  }
+  if (follow) messageList.scrollTop = messageList.scrollHeight;
+  tray.observe();
+}
+
+function finishStoppedReply(chat, operation) {
+  // 停止回执可能先于最后一页已提交的消息返回。
+  chat.stoppedReply = operation;
+  if (chat.lastReply === operation) displayBubbles(chat, true);
+}
+
+function queueBubbles(chat, message, parts, showCard, settings) {
+  const sameReply = message.operation && chat.lastReply === message.operation;
+  chat.lastReply = message.operation;
+  parts.forEach((part, index) => {
+    const delay = (index > 0 || sameReply) && part.classList.contains("text-line")
+      ? bubbleDelay(part.textContent, settings) : 0;
+    const show = index ? () => parts[index - 1].after(part) : () => showCard([part]);
+    chat.bubbles.push({delay, show});
+  });
+}
+
+function insertMessages(chat, messages, { earlier = false, live = false } = {}) {
   if (state.chat !== chat) return;
   const timeline = byId("timeline");
   const atBottom = nearLatest();
@@ -728,18 +800,32 @@ function insertMessages(chat, messages, { earlier = false } = {}) {
       void sendQueued(chat.session);
     }
   }
-  const boundary = earlier ? timeline.querySelector("article") : timeline.querySelector(".pending-message");
-  if (earlier && boundary?.previousElementSibling?.matches("time")) boundary.previousElementSibling.remove();
+  const boundary = earlier ? timeline.querySelector("article") : null;
+  if (boundary?.previousElementSibling?.matches("time")) boundary.previousElementSibling.remove();
+  const snapshot = replyPacing.get(chat.session);
   for (const message of messages) {
     if (chat.ids.has(message.id)) continue;
     chat.ids.add(message.id);
     timeline.querySelector(".empty")?.remove();
-    const card = messageCard(message);
-    timeline.insertBefore(card, boundary?.isConnected ? boundary : null);
-    dateLabel(card);
-    if (message.needs_display_receipt) desktopEvent(message.operation, "history_rendered", message.id);
+    const parts = messageParts(message);
+    const showCard = visible => {
+      const card = messageCard(message, visible);
+      timeline.insertBefore(card, earlier ? boundary : timeline.querySelector(".pending-message"));
+      layoutMessage(card);
+      if (message.needs_display_receipt) desktopEvent(message.operation, "history_rendered", message.id);
+    };
+    if (live && message.role === "user") {
+      displayBubbles(chat, true);
+      chat.lastReply = null;
+    }
+    const pacing = snapshot && snapshot.operation === message.operation ? snapshot.settings : state.pacing;
+    if (live && message.role === "assistant" && message.operation !== chat.stoppedReply && parts.length &&
+        state.extensions.split_chat_lines && pacing?.simulate_typing && pacing.max_typing_ms) {
+      queueBubbles(chat, message, parts, showCard, pacing);
+    } else showCard(parts);
   }
-  if (earlier) dateLabel(boundary);
+  if (live && !chat.bubbleTimer) displayBubbles(chat);
+  if (boundary) layoutMessage(boundary);
   else if (atBottom) timeline.scrollTop = timeline.scrollHeight;
   tray.observe();
 }
@@ -958,6 +1044,9 @@ async function pollTimeline(chat) {
     const reply = await api(sessionPath(chat.session) + "/reply-state");
     if (state.chat !== chat) return;
     chat.reply = reply;
+    const active = reply.synchronous_operation_id || (reply.phase === "running" && reply.reply_operation_id);
+    rememberPacing(chat.session, active, state.pacing);
+    if (reply.cancel_requested) finishStoppedReply(chat, reply.reply_operation_id);
     renderReply(chat);
     const target = reply.last_message_id;
     if (!chat.initialized || (!chat.after && target)) {
@@ -968,7 +1057,7 @@ async function pollTimeline(chat) {
       chat.after = page.items.at(-1)?.id;
       chat.before = page.next_cursor;
       byId("earlier-messages").hidden = !chat.before;
-      insertMessages(chat, page.items);
+      insertMessages(chat, page.items, {live: catchFromEmpty});
       if (!chat.after && !visiblePending(chat.session).length && !byId("timeline").querySelector(".empty")) {
         byId("timeline").append(createElement("p", "发条消息，和对方打个招呼。", "empty"));
       }
@@ -977,7 +1066,7 @@ async function pollTimeline(chat) {
     while (state.chat === chat && chat.after && target && !chat.ids.has(target)) {
       const page = await historyPage(chat, { after: chat.after });
       if (state.chat !== chat || !page.items.length) break;
-      insertMessages(chat, page.items);
+      insertMessages(chat, page.items, {live: true});
       chat.after = page.items.at(-1).id;
     }
     if (state.chat === chat && reply.phase !== "running" && !reply.synchronous_operation_id) await updatePhotoReceipts(chat);
@@ -1000,14 +1089,18 @@ async function chat(target, knownMessage) {
     timeline.append(empty);
     return;
   }
-  const current = { session: selected.id, ids: new Set(), reply: null, initialized: false, followLatest: true };
+  const current = { session: selected.id, ids: new Set(), reply: null, initialized: false, followLatest: true,
+    bubbles: [], lastBubbleAt: 0 };
   state.chat = current;
   resizeDraft();
   renderChatModel(current);
   renderReply(current);
   visiblePending(selected.id).forEach(drawPending);
   await Promise.all([pollTimeline(current), refreshTurnPolicy(), refreshChatModel(current)]);
-  if (state.chat === current && target) await locateMessage(current, target, knownMessage);
+  if (state.chat === current && target) {
+    await locateMessage(current, target, knownMessage);
+    if (state.chat === current) tray.viewed(target);
+  }
 }
 
 async function refreshTurnPolicy() {
@@ -1410,21 +1503,54 @@ function renderDraftImage() {
   }
 }
 
+const imageDialog = byId("image-dialog");
+
+function positionPicker() {
+  const composer = byId("send").getBoundingClientRect();
+  const bottom = Math.min(innerHeight - 160, innerHeight - composer.top + 8);
+  imageDialog.style.setProperty("--picker-bottom", Math.max(8, bottom) + "px");
+  imageDialog.style.setProperty("--picker-left", composer.left + "px");
+}
+
+const pickerSize = new ResizeObserver(positionPicker);
+
+function closeImages() {
+  if (imageDialog.matches(":popover-open")) imageDialog.hidePopover();
+  if (imageDialog.open) imageDialog.close();
+}
+
 function openImages(page, message = null, part = null) {
+  if (imageDialog.matches(":popover-open")) {
+    const same = state.frame?.id === page.id && !message;
+    closeImages();
+    if (same) return;
+  }
+  const inline = !message && page.requires.includes("draft_insert");
   const iframe = createElement("iframe");
   iframe.title = page.title;
   iframe.setAttribute("sandbox", "allow-scripts");
   state.frame = {id: page.id, iframe, requires: page.requires, ready: false,
-    imageMode: message ? "message" : "picker", imageMessage: message?.id, imagePart: part};
+    pickerSession: state.session, imageMode: message ? "message" : "picker", imageMessage: message?.id, imagePart: part};
   byId("image-frame").replaceChildren(iframe);
   iframe.src = page.url;
-  byId("image-dialog").showModal();
+  imageDialog.popover = inline ? "auto" : null;
+  if (inline) {
+    positionPicker();
+    pickerSize.observe(byId("send"));
+    window.addEventListener("resize", positionPicker);
+    imageDialog.showPopover();
+  } else imageDialog.showModal();
 }
-byId("close-image-dialog").onclick = () => byId("image-dialog").close();
-byId("image-dialog").addEventListener("close", () => {
+byId("close-image-dialog").onclick = () => {
+  closeImages();
+  byId("message").focus();
+};
+imageDialog.addEventListener("beforetoggle", event => {
+  if (event.newState !== "closed") return;
+  pickerSize.disconnect();
+  window.removeEventListener("resize", positionPicker);
   if (state.frame?.imageMode) state.frame = null;
   byId("image-frame").replaceChildren();
-  byId("message").focus();
 });
 
 function openPage(page, nav, {operationId = null, fallback = false} = {}) {
@@ -1550,8 +1676,25 @@ function chooseImageRequest(active, request, session) {
   const ref = {owner: active.id, id: request.id, ...(request.lore ? {lore: request.lore} : {})};
   state.draftImages.set(session, {ref, name: String(request.name || "图片")});
   renderDraftImage();
-  byId("image-dialog").close();
+  closeImages();
+  byId("message").focus();
   return ref;
+}
+
+function insertDraftText(active, request, session) {
+  if (!active.requires.includes("draft_insert") || active.imageMode !== "picker" ||
+      !imageDialog.matches(":popover-open") || !session || active.pickerSession !== session ||
+      state.chat?.session !== session || request.session_id !== session) {
+    throw new Error("请从当前聊天的选择器插入文字");
+  }
+  const input = byId("message");
+  if (typeof request.text !== "string" || !request.text.length || input.disabled || input.readOnly) {
+    throw new Error("无法插入这段文字");
+  }
+  input.setRangeText(request.text, input.selectionStart, input.selectionEnd, "end");
+  setDraft(session, input.value);
+  input.focus({preventScroll: true});
+  return {inserted: true};
 }
 
 function draftRequest(active, request, session) {
@@ -1767,6 +1910,7 @@ const pageRequests = {
   ...runtimeRequests(api),
   "harness:command": {handle: commandRequest},
   "harness:draft": {handle: draftRequest},
+  "harness:draft-insert": {handle: insertDraftText},
   "harness:image-import": {handle: importImageRequest},
   "harness:image-choose": {handle: chooseImageRequest},
   "harness:turn-preview": {handle: turnPreviewRequest},
@@ -1849,8 +1993,11 @@ const appearance = setupAppearance({api, state, avatars, initial, feedback});
 const distribution = setupDistribution({api, state, appearance, feedback, pluginFeedback, refreshPlugins, operationKey});
 const tray = setupTray({api, state, feedback, runWithErrorFeedback, recording, refreshSessions, chat, checkTimeline});
 const loadSettings = setupSettings({api, feedback, runWithErrorFeedback, loadAbout: distribution.loadAbout, applyPacing: settings => {
-  const changed = state.extensions.split_chat_lines !== settings.split_lines;
+  state.pacing = settings;
+  const changed = state.extensions.split_chat_lines !== settings.split_lines ||
+    state.extensions.timeline_gap_minutes !== settings.timeline_gap_minutes;
   state.extensions.split_chat_lines = settings.split_lines;
+  state.extensions.timeline_gap_minutes = settings.timeline_gap_minutes;
   if (changed && state.view === "chat" && state.chat) runWithErrorFeedback(() => chat());
 }, refreshModel: async () => {
   renderModelStatus(await api("/status"));
@@ -1920,6 +2067,8 @@ async function deleteSession(session, button) {
     setDraft(session.id, "");
     state.draftQuotes.delete(session.id);
     state.draftImages.delete(session.id);
+    replyPacing.delete(session.id);
+    tray.forget(session.id);
     await appearance.load();
     await refreshSessions();
     await chat();
@@ -1966,12 +2115,14 @@ async function sendQueued(session) {
       drawPending(item);
       try {
         const endpoint = sessionPath(session) + (item.interactive ? "/inputs" : "/messages");
+        const pacing = state.pacing;
         const confirmed = new Promise(resolve => { item.confirm = resolve; });
         const submit = async () => (item.request > 0 && await confirmSaved(item)) || api(endpoint, {
           method: "POST", source: "native_desktop.send", operationId: item.operation, requestNumber: ++item.request,
           body: { text: item.text, ...draftAttachment(item.image), role: item.role, reply_to_message_id: item.quote?.id, [item.interactive ? "expect_interactive" : "expect_basic"]: true },
         });
         const result = await Promise.race([submit(), confirmed]);
+        rememberPacing(session, item.interactive ? result.reply_operation_id : item.operation, pacing);
         if (state.outbox.has(item.operation)) {
           item.status = "saved";
           drawPending(item);
@@ -2016,6 +2167,8 @@ byId("send").addEventListener("submit", (event) => {
   if (!chat || (!text.trim() && !state.draftImages.has(chat.session)) || byId("send-message").disabled) return;
   const image = state.draftImages.get(chat.session);
   if (image && !image.ref && !image.url) return;
+  displayBubbles(chat, true);
+  closeImages();
   const item = { session: chat.session, operation: operationKey(), request: 0,
     status: "queued", text, image, quote: state.draftQuotes.get(chat.session), ...selectedDelivery(chat) };
   state.outbox.set(item.operation, item);
@@ -2031,10 +2184,12 @@ byId("send").addEventListener("submit", (event) => {
 byId("earlier-messages").addEventListener("click", () => runWithErrorFeedback(() => earlierMessages(state.chat)));
 byId("stop-reply").addEventListener("click", () => runWithErrorFeedback(async () => {
   const chat = state.chat;
-  if (!chat?.reply?.reply_operation_id) return;
-  await api("/operations/" + chat.reply.reply_operation_id + "/cancel", {
+  const operation = chat?.reply?.reply_operation_id;
+  if (!operation) return;
+  await api("/operations/" + operation + "/cancel", {
     method: "POST", source: "native_desktop.stop_reply",
   });
+  finishStoppedReply(chat, operation);
   await pollTimeline(chat);
 }));
 byId("reply-details").addEventListener("click", () => runWithErrorFeedback(() =>
@@ -2150,7 +2305,10 @@ runWithErrorFeedback(async () => {
     byId("open-presets").onclick = () => visitPage(presets);
   }
   void avatars.load();
-  await Promise.all([appearance.load(), refreshSessions()]);
+  const pacing = api("/settings/chat-pacing").then(({settings}) => {
+    state.pacing ??= settings;
+  }).catch(error => feedback("暂时无法读取打字速度，换行气泡将一起显示。" + error.message, true, error.operationId));
+  await Promise.all([appearance.load(), refreshSessions(), pacing]);
   await chat();
   if (window.harnessUpdateTrial) {
     try {

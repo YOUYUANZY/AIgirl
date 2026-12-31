@@ -204,6 +204,16 @@ def activate(registry):
 - To expose a source, declare `material_sources` and pass `MaterialSource(title, position="before_history", readable=True, copyable=False)` as `source`. The host assigns `plugin_id.registration_name`. A public material is a string or object. Any explicit position must match the declared position. You may supply a stable, unique `item_id`.
 - With `readable=False`, previews and policies cannot see the text. The host can still pass it to the model by reference. Only readable material can set `copyable=True`.
 
+### Annotate history from a material source
+
+Declare `context`, `material_sources` and `material_projection`. Register a readable source with `registry.context(..., source=..., when={"preview": True}, history_projector=factory)`. For a selected source, the read-only `factory(ctx)` can return `None` or a pure `project(step, placements)` function even when there is no current material.
+
+- Each historical position has an `id`, a `kind` and `source_refs` containing only visible `history:` references. A tool call and its receipts share a position. Current input, events and live interjections have no separate position.
+- `step["sources"][ref]` contains `role`, `created_at` and the preceding visible timestamp `previous_at`, initially null. Expect repeated calls as the budget shrinks.
+- Return a list or tuple of entries such as `{"target": place["id"], "side": "before", "text": "…"}`. Only supplied positions and `before` or `after` are valid. System annotations use the source title, count against the budget and carry the source ID in previews. Invalid results return 422 `turn_projection_invalid`.
+
+`MaterialUse.history_projection` defaults to `None`, giving `TurnAssembly.project` precedence. Set `True` to combine both, or `False` to disable material annotations while keeping current material. See [Real time](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/real_time/plugin.py).
+
 ## Turn policies
 
 Declare `turn_policy` and register `registry.turn_policy(name, resolve, assemble, *, event=False)`. Both callbacks are read-only. Call `ctx.turn_policy_references(name, option=None)` to list companions using this plugin’s policy and, optionally, a particular option.
@@ -214,7 +224,7 @@ Declare `turn_policy` and register `registry.turn_policy(name, resolve, assemble
 
 | Option | Meaning |
 | --- | --- |
-| `material_use` | `MaterialUse(sources, positions, excluded_sources)` selects public sources, general positions, and sources to exclude. The host can skip unselected sources and skips private materials if no general positions are selected. Omit the option to collect all matching materials. |
+| `material_use` | `MaterialUse(sources, positions, excluded_sources, history_projection=None)` selects public sources, general positions, and sources to exclude. The host can skip unselected sources and skips private materials if no general positions are selected. Omit the option to collect all matching materials. |
 | `facts` | [Structured facts](#structured-turn-facts) required or requested for this turn. |
 | `generation`, `context_window_tokens` | Generation settings and a context window cap, described below. |
 | `reply_delivery` | `"auto"` allows direct publication of ordinary text. In `"tools"` mode, interactive replies must use delivery tools. This requires a model with tool support and an enabled `send_text`. |
@@ -241,7 +251,7 @@ Supply an inline, typed JSON Schema in `schema`. Nullable fields, nested objects
 
 Consumers declare `turn_facts`. Call `ctx.describe_facts()` for names, major versions, owners, and schemas. Built-in sources include `host.now`, `host.trigger`, `host.current_input`, `host.history`, and `host.tools`.
 
-`host.trigger` v1 provides `kind, local_now, timezone, last_user_at, last_message_at, since_last_user_seconds, since_last_message_seconds`. The host calculates intervals in UTC up to the current input time for user turns and the snapshot time for event turns. An interval is `None` when the corresponding history is missing or the clock moved backward. Trimming history leaves this snapshot unchanged. During event turns, reading `host.current_input` returns `{"status":"unavailable","reason":"source"}`. Marking it as required raises `fact_dependency_unavailable`.
+`host.trigger` v1 provides `kind, local_now, timezone, last_user_at, last_message_at, since_last_user_seconds, since_last_message_seconds`. The host calculates intervals in UTC up to the current input time for user turns and the snapshot time for event turns. An interval is `None` when the corresponding history is missing or the clock moved backward. Trimming history leaves this snapshot unchanged. When rendering `<event>`, the host shows the current time and the last user message in local time. If the assistant spoke last, the event lists that message separately. Each elapsed time comes from its own interval and is omitted when unknown. During event turns, reading `host.current_input` returns `{"status":"unavailable","reason":"source"}`. Marking it as required raises `fact_dependency_unavailable`.
 
 This query reads publication times for the last three messages.
 
@@ -270,7 +280,7 @@ Previews can sample public fields. For a policy’s own variables, read the samp
 
 ### Context window
 
-The host keeps or removes all assistant messages from one event turn as a group. The system event stays out of history. For window annotations, `event` has no corresponding message in `step["sources"]`. If only system instructions remain after trimming for native Anthropic or Gemini requests, the host returns `event_history_required` before committing policy state or dispatching the main request.
+The host keeps or removes all assistant messages from one event turn as a group. The system event stays out of history. When present, the previous reply’s `<delivery_record>` precedes its first retained part. For window annotations, `event` has no corresponding message in `step["sources"]`. If only system instructions remain after trimming for native Anthropic or Gemini requests, the host returns `event_history_required` before committing policy state or dispatching the main request.
 
 A policy can narrow the window with `TurnSettings.context_window_tokens`. The host takes the smallest known limit across this setting and the model window. It estimates message and tool costs offline with the bundled `cl100k_base` vocabulary, reserves known output space, and removes older history a turn at a time. The preview reports `context_budget`. For tools without `args_schema`, it estimates only the name and description. Live requests use the actual tool definitions.
 

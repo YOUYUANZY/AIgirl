@@ -222,6 +222,16 @@ def activate(registry):
 
 编排回调读取原文。宿主在编排完成后为角色、材料、策略返回的系统正文和标注添加[模型输入标签](../../api/turns.md#模型输入标签)，再计算上下文预算。插件直接提供正文和有意义的标题即可。预览界面复制材料时，读取可复制消息的 `copy_text`，避免把外层来源标签保存成预设内容。内容分区不改变权限。
 
+### 随材料标注历史
+
+声明 `context`、`material_sources`、`material_projection`，在 `registry.context(..., source=..., when={"preview": True}, history_projector=factory)` 登记可读来源。宿主选中该来源时，即使材料正文为空也会调用只读的 `factory(ctx)`。返回 `None` 可跳过本轮，否则返回纯函数 `project(step, placements)`。
+
+- `placements` 只列出当前窗口中含历史消息的位置。每项含 `id`、`kind` 和仅含 `history:` 引用的 `source_refs`。工具调用与回执共用一个位置。当前输入、事件及本轮插话不提供单独位置。
+- `step["sources"][ref]` 含 `role`、`created_at` 和上一条可见历史的 `previous_at`。首条的上一时刻为空。窗口缩小时会重算，此函数可能重复执行。
+- 返回由 `{"target": place["id"], "side": "before", "text": "…"}` 组成的列表或元组。位置限本次传入的历史，可选 `before` 或 `after`。宿主以来源标题包装为系统标注，计入预算，预览保留来源 ID。无效结果返回 422 `turn_projection_invalid`。
+
+`MaterialUse.history_projection` 默认 `None`，有 `TurnAssembly.project` 时优先由策略标注。`True` 允许插件和策略同时标注，`False` 关闭插件标注。材料正文仍按来源选择。示例见[现实时间](https://github.com/YOUYUANZY/AIgirl-plugins/blob/main/plugins/real_time/plugin.py)。
+
 ## 回合编排
 
 声明 `turn_policy`，登记 `registry.turn_policy(name, resolve, assemble, *, event=False)`。两个回调都只读。`ctx.turn_policy_references(name, option=None)` 列出选择了本插件策略及指定选项的伴侣。
@@ -232,7 +242,7 @@ def activate(registry):
 
 | 选项 | 说明 |
 | --- | --- |
-| `material_use` | `MaterialUse(sources, positions, excluded_sources)` 指定公开来源、通用位置和排除的来源。未选中的来源可跳过，通用位置为空时也跳过未公开材料。省略该选项则收集所有符合条件的材料。 |
+| `material_use` | `MaterialUse(sources, positions, excluded_sources, history_projection=None)` 指定公开来源、通用位置和排除的来源。未选中的来源可跳过，通用位置为空时也跳过未公开材料。省略该选项则收集所有符合条件的材料。 |
 | `facts` | 本轮依赖的[结构化事实](#结构化回合事实)。 |
 | `generation`、`context_window_tokens` | 生成参数与窗口上限，见下文。 |
 | `reply_delivery` | `"auto"` 允许直接发布正文。`"tools"` 要求即时聊天经发送工具发布，需要模型支持工具并启用 `send_text`。 |
@@ -259,7 +269,7 @@ def activate(registry):
 
 读取方声明 `turn_facts`。`ctx.describe_facts()` 返回名称、主版本、所有者和 schema。原生来源包括 `host.now`、`host.trigger`、`host.current_input`、`host.history` 和 `host.tools`。
 
-`host.trigger` v1 提供 `kind, local_now, timezone, last_user_at, last_message_at, since_last_user_seconds, since_last_message_seconds`。两项间隔按 UTC 计算，普通回合截至本轮输入，事件回合截至取时时刻。没有对应历史或时间回拨时，间隔为 `None`。裁剪不会改变这份快照。事件回合读取 `host.current_input` 得到 `{"status":"unavailable","reason":"source"}`，将其设为必需依赖会报 `fact_dependency_unavailable`。
+`host.trigger` v1 提供 `kind, local_now, timezone, last_user_at, last_message_at, since_last_user_seconds, since_last_message_seconds`。两项间隔按 UTC 计算，普通回合截至本轮输入，事件回合截至取时时刻。没有对应历史或时间回拨时，间隔为 `None`。裁剪不会改变这份快照。宿主只在渲染 `<event>` 时将时间统一转为本地时间。事件注明上次用户发言，若最后发言的是伴侣，另列其最后一条消息。两处间隔分别取自对应的秒差，未知时省略。事件回合读取 `host.current_input` 得到 `{"status":"unavailable","reason":"source"}`，将其设为必需依赖会报 `fact_dependency_unavailable`。
 
 下面的查询读取最近三条历史的发布时间。
 
@@ -288,7 +298,7 @@ times = ctx.read_facts({
 
 ### 上下文窗口
 
-每次事件回合已发布的助手消息单独成组，同轮连发一起保留或移出。系统事件本身不存入历史。随消息标注时，`event` 没有对应的 `step["sources"]` 消息记录。若裁剪后原生 Anthropic 或 Gemini 请求只剩系统说明，宿主返回 `event_history_required`，不会写入预设变量或派发主请求。
+每次事件回合已发布的助手消息单独成组，同轮连发一起保留或移出。系统事件本身不存入历史。若有上一轮回复的 `<delivery_record>`，它出现在该轮首个保留片段前。随消息标注时，`event` 没有对应的 `step["sources"]` 消息记录。若裁剪后原生 Anthropic 或 Gemini 请求只剩系统说明，宿主返回 `event_history_required`，不会写入预设变量或派发主请求。
 
 `TurnSettings.context_window_tokens` 可收窄窗口。宿主取它和模型窗口中最小的已知值，用随包的 `cl100k_base` 词表离线估算消息与工具开销，预留已知输出，按历史轮次移出较早消息。预览的 `context_budget` 给出估算。未声明 `args_schema` 的工具在预览中只估算名称与描述，正式请求使用实际工具定义。
 
